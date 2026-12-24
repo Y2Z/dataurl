@@ -53,9 +53,10 @@ mod percent;
 mod serde_impl;
 
 pub use detect::{detect_media_type, extension_for_media_type};
+pub use encoding_rs::Encoding;
 pub use mime::MimeType;
 
-use encoding_rs::{Encoding, REPLACEMENT, UTF_16BE, UTF_16LE, WINDOWS_1252};
+use encoding_rs::{REPLACEMENT, UTF_16BE, UTF_16LE, WINDOWS_1252};
 use std::borrow::Cow;
 use std::fmt;
 use std::io;
@@ -66,9 +67,13 @@ const DEFAULT_CHARSET: &str = "US-ASCII";
 const TEXTUAL_MEDIA_TYPES: &[&str] = &[
     "application/dart",
     "application/ecmascript",
+    "application/graphql",
     "application/javascript",
     "application/json",
     "application/jwt",
+    "application/rtf",
+    "application/sql",
+    "application/toml",
     "application/x-javascript",
     "application/x-www-form-urlencoded",
     "application/x-yaml",
@@ -78,7 +83,7 @@ const TEXTUAL_MEDIA_TYPES: &[&str] = &[
 ];
 
 /// Errors returned when parsing or modifying a [`DataUrl`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Error {
     /// The input doesn't start with the `data:` scheme.
@@ -117,7 +122,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// How the data part of a data URL gets encoded when serializing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum DataEncoding {
     /// Percent-encoding (`data:,Hello%2C%20World`), which keeps text readable.
@@ -132,11 +137,14 @@ pub enum DataEncoding {
 
 /// How much of the data gets escaped when it's percent-encoded.
 ///
+/// This setting applies only to the data portion; fragments are percent-encoded using the
+/// WHATWG fragment percent-encode set.
+///
 /// Some characters always get escaped, whichever option is used: those that can't appear in
 /// a data URL (controls, non-ASCII, `%`, `#`), those that would end or alter a double-quoted
 /// HTML attribute, a CSS string, or a `<style>` or `<script>` element containing the data URL
 /// (`"`, `&`, `<`, `>`, `\`), and spaces at the very end (which URL parsers strip).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum Escaping {
     /// Also escapes spaces and `'`, `(`, `)` and `` ` ``, so the data URL is safe to put anywhere:
@@ -154,7 +162,10 @@ pub enum Escaping {
 /// The data is always kept as raw bytes, exactly as it was decoded or set.
 /// Serializing (via [`Display`](fmt::Display), so `to_string()` or `format!`) never transcodes it;
 /// use [`set_text`](DataUrl::set_text) to store text in the data URL's charset.
-#[derive(Clone, PartialEq, Eq, Default)]
+///
+/// Equality ([`PartialEq`]) compares all stored fields, including `data_encoding`, `escaping`,
+/// parameter order, and whether the default media type or charset is explicit.
+#[derive(Clone, PartialEq, Eq, Hash, Default)]
 pub struct DataUrl {
     media_type: Option<String>, // Lowercased type/subtype; None if omitted ("text/plain" implied)
     parameters: Vec<(String, String)>, // Media type parameters (charset, etc), names lowercased
@@ -332,6 +343,7 @@ impl DataUrl {
         let is_textual = media_type.starts_with("text/")
             || media_type.ends_with("+xml")
             || media_type.ends_with("+json")
+            || media_type.ends_with("+yaml")
             || TEXTUAL_MEDIA_TYPES.contains(&media_type);
 
         !is_textual

@@ -28,7 +28,7 @@ pub(crate) type Parameters = Vec<(String, String)>;
 /// Parameter names are lowercase, and only the first occurrence of each is kept,
 /// the way browsers do it. Parameters that aren't valid are dropped rather than
 /// making the whole MIME type invalid.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MimeType {
     pub(crate) essence: String,
     pub(crate) parameters: Parameters,
