@@ -636,6 +636,37 @@ mod decode {
     }
 
     #[test]
+    fn output_dir_multiline_stdin_and_file() {
+        let dir = TempDir::new("decode-output-dir-multiline");
+        let out = dir.path("out");
+
+        // Multi-line output piped from multi-file encoding decodes one file per line
+        let output = run(
+            &["-d", "-O", &out],
+            b"data:text/css,a{}\ndata:image/svg+xml,<svg/>\ndata:text/css,b{}\n",
+        );
+        let p1 = std::path::Path::new(&out).join("data.css");
+        let p2 = std::path::Path::new(&out).join("data.svg");
+        let p3 = std::path::Path::new(&out).join("data-2.css");
+        assert_success(
+            &output,
+            format!("{}\n{}\n{}\n", p1.display(), p2.display(), p3.display()).as_bytes(),
+        );
+        assert_eq!(std::fs::read(&p1).unwrap(), b"a{}");
+        assert_eq!(std::fs::read(&p2).unwrap(), b"<svg/>");
+        assert_eq!(std::fs::read(&p3).unwrap(), b"b{}");
+
+        // A single wrapped base64 data URL still decodes as one file
+        let wrapped_out = dir.path("wrapped");
+        let p_wrapped = std::path::Path::new(&wrapped_out).join("data.txt");
+        assert_success(
+            &run(&["-d", "-O", &wrapped_out], b"data:;base64,\nSGVs\nbG8=\n"),
+            format!("{}\n", p_wrapped.display()).as_bytes(),
+        );
+        assert_eq!(std::fs::read(&p_wrapped).unwrap(), b"Hello");
+    }
+
+    #[test]
     fn invalid_one_of_several_inputs() {
         let dir = TempDir::new("decode-invalid-input");
         let bad = dir.file("bad.txt", b"data:x");
