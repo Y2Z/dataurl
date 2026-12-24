@@ -38,7 +38,8 @@ Options:
                               data URLs instead (followed by the file name, if any)
   -d, --decode                Decode a data URL and output its data
   -O, --output-dir <DIR>      Decode into files in DIR, named after the input files,
-                              with extensions matching their media types
+                              with extensions matching their media types (supports
+                              multiple newline-separated data URLs per input)
   -h, --help                  Print help
   -V, --version               Print version
 ",
@@ -416,19 +417,65 @@ fn unique_file_name(stem: &str, extension: &str, used: &mut HashSet<String>) -> 
     name
 }
 
-fn decode(source: &Source) -> DataUrl {
+fn looks_like_data_url(line: &str) -> bool {
+    line.trim_start_matches(|c: char| c <= ' ')
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+}
+
+fn read_utf8(source: &Source) -> String {
     let input = source.read().unwrap_or_else(|message| fail(&message));
-    let input = std::str::from_utf8(&input).unwrap_or_else(|_| match source {
+    String::from_utf8(input).unwrap_or_else(|_| match source {
         Source::File(path) => fail(&format!(
             "{}: input is not valid UTF-8",
             path.to_string_lossy()
         )),
         _ => fail("input is not valid UTF-8"),
-    });
-    DataUrl::parse(input).unwrap_or_else(|e| match source {
+    })
+}
+
+fn decode(source: &Source) -> DataUrl {
+    let input = read_utf8(source);
+    DataUrl::parse(&input).unwrap_or_else(|e| match source {
         Source::File(path) => fail(&format!("{}: {e}", path.to_string_lossy())),
         _ => fail(&e.to_string()),
     })
+}
+
+fn decode_all(source: &Source) -> Vec<DataUrl> {
+    let input = read_utf8(source);
+    let non_empty_lines: Vec<(usize, &str)> = input
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| !line.trim_matches(|c: char| c <= ' ').is_empty())
+        .collect();
+
+    // If multiple non-empty lines each start with "data:", decode one data URL per line
+    // (matching multi-file encode output); otherwise parse as a single wrapped data URL.
+    if non_empty_lines.len() > 1
+        && non_empty_lines
+            .iter()
+            .all(|(_, line)| looks_like_data_url(line))
+    {
+        non_empty_lines
+            .into_iter()
+            .map(|(line_idx, line)| {
+                DataUrl::parse(line).unwrap_or_else(|e| match source {
+                    Source::File(path) => fail(&format!(
+                        "{}:{}: {e}",
+                        path.to_string_lossy(),
+                        line_idx + 1
+                    )),
+                    _ => fail(&format!("line {}: {e}", line_idx + 1)),
+                })
+            })
+            .collect()
+    } else {
+        vec![DataUrl::parse(&input).unwrap_or_else(|e| match source {
+            Source::File(path) => fail(&format!("{}: {e}", path.to_string_lossy())),
+            _ => fail(&e.to_string()),
+        })]
+    }
 }
 
 fn main() {
@@ -483,17 +530,19 @@ fn main() {
 
         let mut used_names = HashSet::new();
         for source in &sources {
-            let data_url = decode(source);
-            let name = unique_file_name(
-                &source.file_stem(),
-                data_url.suggested_extension(),
-                &mut used_names,
-            );
-            let path = output_dir.join(name);
-            fs::write(&path, data_url.data())
-                .unwrap_or_else(|e| fail(&format!("Unable to write to '{}': {e}", path.display())));
-            // Report what got written where, which matters since the names are picked automatically
-            write_output(&None, |writer| writeln!(writer, "{}", path.display()));
+            for data_url in decode_all(source) {
+                let name = unique_file_name(
+                    &source.file_stem(),
+                    data_url.suggested_extension(),
+                    &mut used_names,
+                );
+                let path = output_dir.join(name);
+                fs::write(&path, data_url.data()).unwrap_or_else(|e| {
+                    fail(&format!("Unable to write to '{}': {e}", path.display()))
+                });
+                // Report what got written where, which matters since the names are picked automatically
+                write_output(&None, |writer| writeln!(writer, "{}", path.display()));
+            }
         }
     } else if options.decode {
         if sources.len() > 1 {

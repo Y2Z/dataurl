@@ -61,7 +61,7 @@ dataurl -d -O assets/ -i logo.txt -i photo.txt
  - `-o`: Provide `file` to write output to (use `-` for STDOUT)
  - `--size`: Print the lengths of the percent-encoded and base64-encoded data URLs instead, tab-separated, followed by the file name (if any)
  - `-d`: Attempt to parse input, output resulting data
- - `-O`: Decode into files in `directory`, named after the input files, with extensions matching their media types (the names written get printed)
+ - `-O`: Decode into files in `directory`, named after the input files, with extensions matching their media types (the names written get printed; supports newline-separated data URLs from multi-file encoding)
 
 
 ---------------------------------------------------
