@@ -229,7 +229,7 @@ impl DataUrl {
         data_url.set_data_encoding(DataEncoding::Shortest);
         #[cfg(feature = "detect")]
         if let Some(media_type) =
-            detect_media_type(&data, path.file_name().and_then(|name| name.to_str()))
+            detect_media_type(&data, path.file_name().and_then(std::ffi::OsStr::to_str))
         {
             let _ = data_url.set_media_type(Some(media_type));
         }
@@ -255,44 +255,28 @@ impl DataUrl {
             .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
             && !input[5..].starts_with(['/', '\t', '\n', '\r']);
 
-        let owned_input: Option<String>;
-        let (rest, fragment): (&str, Option<String>) = if fast_path {
-            owned_input = None;
-            match input[5..].split_once('#') {
-                Some((r, f)) => (
-                    r,
-                    Some(if f.contains(['\t', '\n', '\r']) {
-                        f.replace(['\t', '\n', '\r'], "")
-                    } else {
-                        f.to_string()
-                    }),
-                ),
-                None => (&input[5..], None),
-            }
+        let owned_input = if !fast_path && input.contains(['\t', '\n', '\r']) {
+            Some(input.replace(['\t', '\n', '\r'], ""))
         } else {
-            let stripped: Cow<str> = if input.contains(['\t', '\n', '\r']) {
-                Cow::Owned(input.replace(['\t', '\n', '\r'], ""))
-            } else {
-                Cow::Borrowed(input)
-            };
-            match stripped.get(..5) {
-                Some(scheme) if scheme.eq_ignore_ascii_case("data:") => {}
-                _ => return Err(Error::NotADataUrl),
-            }
-            let s: &str = match stripped {
-                Cow::Owned(s) => {
-                    owned_input = Some(s);
-                    owned_input.as_deref().unwrap()
-                }
-                Cow::Borrowed(s) => {
-                    owned_input = None;
-                    s
-                }
-            };
-            match s[5..].split_once('#') {
-                Some((r, f)) => (r, Some(f.to_string())),
-                None => (&s[5..], None),
-            }
+            None
+        };
+        let input: &str = owned_input.as_deref().unwrap_or(input);
+
+        match input.get(..5) {
+            Some(scheme) if scheme.eq_ignore_ascii_case("data:") => {}
+            _ => return Err(Error::NotADataUrl),
+        }
+
+        let (rest, fragment) = match input[5..].split_once('#') {
+            Some((rest, fragment)) => (
+                rest,
+                Some(if fast_path && fragment.contains(['\t', '\n', '\r']) {
+                    fragment.replace(['\t', '\n', '\r'], "")
+                } else {
+                    fragment.to_string()
+                }),
+            ),
+            None => (&input[5..], None),
         };
 
         // Hierarchical forms like "data://host/path" are rare, but they're valid URLs with their own rules

@@ -581,7 +581,7 @@ fn main() {
             });
             let mut data_url = encode(&options, source, input);
 
-            let write_entry = |writer: &mut dyn Write| -> io::Result<()> {
+            let mut write_entry = |writer: &mut dyn Write| -> io::Result<()> {
                 if options.size {
                     data_url.set_data_encoding(DataEncoding::Percent);
                     let percent_encoded_length = data_url.encoded_len();
@@ -600,16 +600,15 @@ fn main() {
 
             match &options.output_file {
                 Some(path) => {
-                    if output.is_none() {
+                    let writer = output.get_or_insert_with(|| {
                         let file = fs::File::create(path).unwrap_or_else(|e| {
                             fail(&format!(
                                 "Unable to write to '{}': {e}",
                                 path.to_string_lossy()
                             ))
                         });
-                        output = Some(io::BufWriter::new(file));
-                    }
-                    let writer = output.as_mut().unwrap();
+                        io::BufWriter::new(file)
+                    });
                     if let Err(e) = write_entry(writer) {
                         fail(&format!(
                             "Unable to write to '{}': {e}",
