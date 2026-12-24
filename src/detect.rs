@@ -71,6 +71,7 @@ const MEDIA_TYPES: &[(&str, &[&str])] = &[
 const ALIASES: &[(&str, &str)] = &[
     ("application/javascript", "text/javascript"),
     ("application/x-javascript", "text/javascript"),
+    ("application/ecmascript", "text/javascript"),
     ("text/ecmascript", "text/javascript"),
     ("application/xml", "text/xml"),
     ("image/jpg", "image/jpeg"),
@@ -126,7 +127,8 @@ pub fn extension_for_media_type(media_type: &str) -> Option<&'static str> {
 }
 
 fn file_extension(file_name: &str) -> Option<String> {
-    let (stem, extension) = file_name.rsplit_once('.')?;
+    let base_name = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
+    let (stem, extension) = base_name.rsplit_once('.')?;
     if stem.is_empty() || extension.is_empty() {
         // Dotfiles like ".htaccess" have no extension
         return None;
@@ -143,16 +145,56 @@ fn skip_leading_whitespace_and_bom(data: &[u8]) -> &[u8] {
     &data[start..]
 }
 
-fn starts_with_svg_tag(data: &[u8]) -> bool {
-    let data = skip_leading_whitespace_and_bom(data);
-    data.len() > 4 && data[..4].eq_ignore_ascii_case(b"<svg") && !data[4].is_ascii_alphanumeric()
+fn is_svg_tag_delimiter(byte: u8) -> bool {
+    byte.is_ascii_whitespace() || matches!(byte, b'>' | b'/')
 }
 
-/// For XML documents, which often start with a declaration, a doctype or comments before the root element
-fn contains_svg_tag(data: &[u8]) -> bool {
-    data[..data.len().min(1024)]
-        .windows(5)
-        .any(|w| w[..4].eq_ignore_ascii_case(b"<svg") && !w[4].is_ascii_alphanumeric())
+fn starts_with_svg_tag(data: &[u8]) -> bool {
+    let data = skip_leading_whitespace_and_bom(data);
+    data.len() > 4 && data[..4].eq_ignore_ascii_case(b"<svg") && is_svg_tag_delimiter(data[4])
+}
+
+/// Skips XML prolog constructs (BOM, whitespace, processing instructions, comments, DOCTYPE)
+/// and checks whether the document's root element is `<svg>`.
+fn xml_root_is_svg(data: &[u8]) -> bool {
+    let mut rest = &data[..data.len().min(4096)];
+
+    loop {
+        rest = skip_leading_whitespace_and_bom(rest);
+        if let Some(after) = rest.strip_prefix(b"<?") {
+            let Some(end) = after.windows(2).position(|w| w == b"?>") else {
+                return false;
+            };
+            rest = &after[end + 2..];
+        } else if let Some(after) = rest.strip_prefix(b"<!--") {
+            let Some(end) = after.windows(3).position(|w| w == b"-->") else {
+                return false;
+            };
+            rest = &after[end + 3..];
+        } else if rest.len() >= 9 && rest[..9].eq_ignore_ascii_case(b"<!DOCTYPE") {
+            let mut i = 9;
+            let mut in_subset = false;
+            let mut found = false;
+            while i < rest.len() {
+                match rest[i] {
+                    b'[' => in_subset = true,
+                    b']' => in_subset = false,
+                    b'>' if !in_subset => {
+                        rest = &rest[i + 1..];
+                        found = true;
+                        break;
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            if !found {
+                return false;
+            }
+        } else {
+            return starts_with_svg_tag(rest);
+        }
+    }
 }
 
 /// Guesses the media type of `data`, e.g. `"image/png"`.
@@ -180,25 +222,21 @@ pub fn detect_media_type(data: &[u8], file_name: Option<&str>) -> Option<&'stati
             .and_then(|extension| media_type_for_extension(&extension))
     };
 
-    if starts_with_svg_tag(data) {
-        return Some(SVG);
-    }
-
     match infer::get(data) {
         // Binary formats have reliable signatures
         Some(kind) if kind.matcher_type() != MatcherType::Text => {
             Some(media_type_for_extension(kind.extension()).unwrap_or(kind.mime_type()))
         }
-        // Text formats (HTML, XML, shell scripts) are only recognized by how they start,
-        // so the extension is more specific (e.g. an .svg or .xhtml file that starts with "<?xml")
+        // Text formats (HTML, XML, SVG, shell scripts) are only recognized by how they start,
+        // so an explicit file extension is more specific (e.g. .txt, .xhtml, .rss)
         Some(kind) => by_extension().or_else(|| {
-            if kind.mime_type() == "text/xml" && contains_svg_tag(data) {
+            if xml_root_is_svg(data) {
                 Some(SVG)
             } else {
                 Some(media_type_for_extension(kind.extension()).unwrap_or(kind.mime_type()))
             }
         }),
-        None => by_extension(),
+        None => by_extension().or_else(|| xml_root_is_svg(data).then_some(SVG)),
     }
 }
 
@@ -210,7 +248,11 @@ mod tests {
     fn file_extensions() {
         assert_eq!(file_extension("a.PNG").as_deref(), Some("png"));
         assert_eq!(file_extension("archive.tar.gz").as_deref(), Some("gz"));
+        assert_eq!(file_extension("path/to/style.CSS").as_deref(), Some("css"));
         assert_eq!(file_extension(".htaccess"), None);
+        assert_eq!(file_extension("path/to/.css"), None);
+        assert_eq!(file_extension("C:\\dir\\.css"), None);
+        assert_eq!(file_extension("dir.css/README"), None);
         assert_eq!(file_extension("README"), None);
         assert_eq!(file_extension("trailing."), None);
     }
@@ -231,8 +273,12 @@ mod tests {
     #[test]
     fn svg_tag_needs_a_delimiter() {
         assert!(starts_with_svg_tag(b"<svg>"));
+        assert!(starts_with_svg_tag(b"<svg/>"));
         assert!(starts_with_svg_tag(b"\xEF\xBB\xBF\n  <SVG width=\"1\">"));
         assert!(!starts_with_svg_tag(b"<svgfoo>"));
+        assert!(!starts_with_svg_tag(b"<svg-icon>"));
+        assert!(!starts_with_svg_tag(b"<svg_box>"));
+        assert!(!starts_with_svg_tag(b"<svg:rect>"));
         assert!(!starts_with_svg_tag(b"<sv"));
     }
 }

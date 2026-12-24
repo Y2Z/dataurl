@@ -118,6 +118,12 @@ fn svg() {
         detect_media_type(b"<?xml version=\"1.0\"?>", Some("drawing.svg")),
         Some("image/svg+xml")
     );
+    // An explicit text extension takes precedence over `<svg>` content
+    assert_eq!(
+        detect_media_type(b"<svg></svg>", Some("notes.txt")),
+        Some("text/plain")
+    );
+    assert_eq!(detect_media_type(b"<svg-icon/>", None), None);
 }
 
 #[test]
@@ -131,6 +137,22 @@ fn xml() {
     // An element merely starting with "svg" isn't an SVG
     assert_eq!(
         detect_media_type(b"<?xml version=\"1.0\"?><svgish/>", None),
+        Some("text/xml")
+    );
+    assert_eq!(
+        detect_media_type(b"<?xml version=\"1.0\"?><svg-icon/>", None),
+        Some("text/xml")
+    );
+    // Comments mentioning <svg> or non-SVG root elements containing <svg> stay XML
+    assert_eq!(
+        detect_media_type(b"<?xml version=\"1.0\"?><!-- <svg> --><root/>", None),
+        Some("text/xml")
+    );
+    assert_eq!(
+        detect_media_type(
+            b"<?xml version=\"1.0\"?><feed><icon><svg/></icon></feed>",
+            None
+        ),
         Some("text/xml")
     );
 }
@@ -153,4 +175,5 @@ fn unknown() {
     );
     assert_eq!(detect_media_type(b"x", Some("README")), None);
     assert_eq!(detect_media_type(b"x", Some(".css")), None);
+    assert_eq!(detect_media_type(b"x", Some("path/to/.css")), None);
 }
