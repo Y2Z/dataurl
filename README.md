@@ -248,7 +248,7 @@ cargo install dataurl
 #### Using [containers](https://www.docker.com/)
 
 ```console
-docker build -t Y2Z/dataurl .
+docker build -t y2z/dataurl .
 sudo install -b dist/run-in-container.sh /usr/local/bin/dataurl
 ```
 
