@@ -423,15 +423,30 @@ fn main() {
             });
         }
     } else {
-        write_output(&options.output_file, |writer| {
-            for source in &sources {
-                let input = source.read().unwrap_or_else(|message| {
-                    // Keep what's been written so far
-                    let _ = writer.flush();
-                    fail(&message)
-                });
-                let mut data_url = encode(&options, source, input);
+        if let Some(media_type) = &options.media_type {
+            DataUrl::new()
+                .set_media_type(Some(media_type))
+                .unwrap_or_else(|_| fail(&format!("Invalid media type '{media_type}'")));
+        }
+        if let Some(charset) = &options.charset {
+            DataUrl::new()
+                .set_charset(Some(charset))
+                .unwrap_or_else(|_| fail(&format!("Invalid encoding '{charset}'")));
+        }
 
+        // Open the output file lazily after the first input is read and encoded,
+        // so errors (or passing the same path to -i and -o) don't truncate it first.
+        let mut output: Option<io::BufWriter<fs::File>> = None;
+        for source in &sources {
+            let input = source.read().unwrap_or_else(|message| {
+                if let Some(writer) = output.as_mut() {
+                    let _ = writer.flush();
+                }
+                fail(&message)
+            });
+            let mut data_url = encode(&options, source, input);
+
+            let write_entry = |writer: &mut dyn Write| -> io::Result<()> {
                 if options.size {
                     data_url.set_data_encoding(DataEncoding::Percent);
                     let percent_encoded_length = data_url.encoded_len();
@@ -441,13 +456,42 @@ fn main() {
                     if let Source::File(path) = source {
                         write!(writer, "\t{}", path.to_string_lossy())?;
                     }
-                    writeln!(writer)?;
+                    writeln!(writer)
                 } else {
                     data_url.write_to(&mut *writer)?;
-                    writer.write_all(b"\n")?;
+                    writer.write_all(b"\n")
                 }
+            };
+
+            match &options.output_file {
+                Some(path) => {
+                    if output.is_none() {
+                        let file = fs::File::create(path).unwrap_or_else(|e| {
+                            fail(&format!(
+                                "Unable to write to '{}': {e}",
+                                path.to_string_lossy()
+                            ))
+                        });
+                        output = Some(io::BufWriter::new(file));
+                    }
+                    let writer = output.as_mut().unwrap();
+                    if let Err(e) = write_entry(writer) {
+                        fail(&format!(
+                            "Unable to write to '{}': {e}",
+                            path.to_string_lossy()
+                        ));
+                    }
+                }
+                None => write_output(&None, write_entry),
             }
-            Ok(())
-        });
+        }
+        if let (Some(mut writer), Some(path)) = (output, &options.output_file) {
+            if let Err(e) = writer.flush() {
+                fail(&format!(
+                    "Unable to write to '{}': {e}",
+                    path.to_string_lossy()
+                ));
+            }
+        }
     }
 }

@@ -405,6 +405,35 @@ mod encode {
         assert_eq!(std::fs::read(&path).unwrap(), b"data:,x\n");
         std::fs::remove_file(path).unwrap();
     }
+
+    #[test]
+    fn output_file_not_truncated_on_early_error() {
+        let dir = TempDir::new("output-not-truncated");
+        let existing = dir.file("out.txt", b"original");
+
+        assert!(!run(&["-i", &dir.path("missing"), "-o", &existing], b"")
+            .status
+            .success());
+        assert_eq!(std::fs::read(&existing).unwrap(), b"original");
+
+        assert!(!run(&["-t", "invalid", "-o", &existing, "x"], b"")
+            .status
+            .success());
+        assert_eq!(std::fs::read(&existing).unwrap(), b"original");
+
+        assert!(!run(&["-c", "gbk", "-o", &existing, "Ü"], b"")
+            .status
+            .success());
+        assert_eq!(std::fs::read(&existing).unwrap(), b"original");
+    }
+
+    #[test]
+    fn same_input_and_output_file() {
+        let dir = TempDir::new("same-in-out");
+        let file = dir.file("note.txt", b"hello");
+        assert_success(&run(&["-i", &file, "-o", &file], b""), b"");
+        assert_eq!(std::fs::read(&file).unwrap(), b"data:text/plain,hello\n");
+    }
 }
 
 mod decode {
