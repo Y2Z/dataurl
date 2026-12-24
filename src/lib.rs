@@ -194,20 +194,52 @@ impl DataUrl {
     /// allocate more than a small multiple of its own size.
     pub fn parse(input: &str) -> Result<DataUrl, Error> {
         let input = input.trim_matches(|c: char| c <= ' ');
-        let input: Cow<str> = if input.contains(['\t', '\n', '\r']) {
-            Cow::Owned(input.replace(['\t', '\n', '\r'], ""))
+
+        // Avoid copying the entire input when tabs/newlines only appear in a non-hierarchical
+        // base64 payload (base64::decode_forgiving already skips ASCII whitespace).
+        let fast_path = input
+            .get(..5)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+            && !input[5..].starts_with(['/', '\t', '\n', '\r']);
+
+        let owned_input: Option<String>;
+        let (rest, fragment): (&str, Option<String>) = if fast_path {
+            owned_input = None;
+            match input[5..].split_once('#') {
+                Some((r, f)) => (
+                    r,
+                    Some(if f.contains(['\t', '\n', '\r']) {
+                        f.replace(['\t', '\n', '\r'], "")
+                    } else {
+                        f.to_string()
+                    }),
+                ),
+                None => (&input[5..], None),
+            }
         } else {
-            Cow::Borrowed(input)
-        };
-
-        match input.get(..5) {
-            Some(scheme) if scheme.eq_ignore_ascii_case("data:") => {}
-            _ => return Err(Error::NotADataUrl),
-        }
-
-        let (rest, fragment) = match input[5..].split_once('#') {
-            Some((rest, fragment)) => (rest, Some(fragment.to_string())),
-            None => (&input[5..], None),
+            let stripped: Cow<str> = if input.contains(['\t', '\n', '\r']) {
+                Cow::Owned(input.replace(['\t', '\n', '\r'], ""))
+            } else {
+                Cow::Borrowed(input)
+            };
+            match stripped.get(..5) {
+                Some(scheme) if scheme.eq_ignore_ascii_case("data:") => {}
+                _ => return Err(Error::NotADataUrl),
+            }
+            let s: &str = match stripped {
+                Cow::Owned(s) => {
+                    owned_input = Some(s);
+                    owned_input.as_deref().unwrap()
+                }
+                Cow::Borrowed(s) => {
+                    owned_input = None;
+                    s
+                }
+            };
+            match s[5..].split_once('#') {
+                Some((r, f)) => (r, Some(f.to_string())),
+                None => (&s[5..], None),
+            }
         };
 
         // Hierarchical forms like "data://host/path" are rare, but they're valid URLs with their own rules
@@ -217,7 +249,12 @@ impl DataUrl {
             Cow::Borrowed(rest)
         };
 
-        let (meta_data, encoded_data) = rest.split_once(',').ok_or(Error::MissingComma)?;
+        let (raw_meta_data, raw_encoded_data) = rest.split_once(',').ok_or(Error::MissingComma)?;
+        let meta_data: Cow<str> = if fast_path && raw_meta_data.contains(['\t', '\n', '\r']) {
+            Cow::Owned(raw_meta_data.replace(['\t', '\n', '\r'], ""))
+        } else {
+            Cow::Borrowed(raw_meta_data)
+        };
 
         // The metadata part isn't percent-decoded, but URL parsers do percent-encode some of it
         let mut mime_type = String::with_capacity(meta_data.len());
@@ -228,21 +265,40 @@ impl DataUrl {
         );
         let mut mime_type: &str = mime_type.trim_matches(|c: char| c.is_ascii_whitespace());
 
-        // Base64 rarely contains percent-encoded characters, in which case decoding it can be done in one go
-        let percent_decoded: Cow<[u8]> = if encoded_data.contains('%') {
-            Cow::Owned(percent::decode(encoded_data.as_bytes()))
-        } else {
-            Cow::Borrowed(encoded_data.as_bytes())
-        };
-
         let (data, data_encoding) = match strip_base64_marker(mime_type) {
             Some(stripped) => {
                 mime_type = stripped;
+                // Base64 rarely contains percent-encoded characters, and decode_forgiving skips
+                // ASCII whitespace, so decoding can usually be done straight from the input slice
+                let percent_decoded: Cow<[u8]> = if raw_encoded_data.contains('%') {
+                    let clean: Cow<str> =
+                        if fast_path && raw_encoded_data.contains(['\t', '\n', '\r']) {
+                            Cow::Owned(raw_encoded_data.replace(['\t', '\n', '\r'], ""))
+                        } else {
+                            Cow::Borrowed(raw_encoded_data)
+                        };
+                    Cow::Owned(percent::decode(clean.as_bytes()))
+                } else {
+                    Cow::Borrowed(raw_encoded_data.as_bytes())
+                };
                 let data =
                     base64::decode_forgiving(&percent_decoded).ok_or(Error::InvalidBase64)?;
                 (data, DataEncoding::Base64)
             }
-            None => (percent_decoded.into_owned(), DataEncoding::Percent),
+            None => {
+                let clean: Cow<str> = if fast_path && raw_encoded_data.contains(['\t', '\n', '\r'])
+                {
+                    Cow::Owned(raw_encoded_data.replace(['\t', '\n', '\r'], ""))
+                } else {
+                    Cow::Borrowed(raw_encoded_data)
+                };
+                let data = if clean.contains('%') {
+                    percent::decode(clean.as_bytes())
+                } else {
+                    clean.into_owned().into_bytes()
+                };
+                (data, DataEncoding::Percent)
+            }
         };
 
         let (media_type, parameters) = if mime_type.starts_with(';') {
@@ -505,14 +561,21 @@ impl DataUrl {
     /// e.g. for preallocating a buffer. Serialized data URLs are always ASCII,
     /// so this is both the number of bytes and of characters.
     pub fn encoded_len(&self) -> usize {
+        let metadata_len = "data:".len()
+            + self.media_type.as_deref().map_or(0, str::len)
+            + mime::serialized_parameters_len(&self.parameters);
         let should_encode = self.percent_encoding_set();
         let data_length = if self.uses_base64(should_encode) {
             ";base64,".len() + base64::encoded_length(self.data.len())
         } else {
             ",".len() + percent::encoded_length(&self.data, should_encode)
         };
+        let fragment_len = self
+            .fragment
+            .as_deref()
+            .map_or(0, |f| 1 + percent::encoded_len(f.as_bytes(), percent::in_fragment_set));
 
-        self.metadata().len() + data_length + self.encoded_fragment().map_or(0, |f| 1 + f.len())
+        metadata_len + data_length + fragment_len
     }
 
     /// Writes the data URL to `writer` without building it as one string first,
@@ -556,7 +619,11 @@ impl DataUrl {
     }
 
     fn write_into<W: fmt::Write>(&self, writer: &mut W) -> fmt::Result {
-        writer.write_str(&self.metadata())?;
+        writer.write_str("data:")?;
+        if let Some(media_type) = &self.media_type {
+            writer.write_str(media_type)?;
+        }
+        mime::write_parameters(writer, &self.parameters)?;
 
         let should_encode = self.percent_encoding_set();
         if self.uses_base64(should_encode) {
@@ -567,22 +634,12 @@ impl DataUrl {
             percent::write_data(writer, &self.data, should_encode)?;
         }
 
-        if let Some(fragment) = self.encoded_fragment() {
+        if let Some(fragment) = &self.fragment {
             writer.write_char('#')?;
-            writer.write_str(&fragment)?;
+            percent::write_encoded(writer, fragment.as_bytes(), percent::in_fragment_set)?;
         }
 
         Ok(())
-    }
-
-    /// "data:" followed by the media type and its parameters
-    fn metadata(&self) -> String {
-        let mut output = String::from("data:");
-        if let Some(media_type) = &self.media_type {
-            output.push_str(media_type);
-        }
-        mime::serialize_parameters(&mut output, &self.parameters);
-        output
     }
 
     fn percent_encoding_set(&self) -> fn(u8) -> bool {
@@ -601,14 +658,6 @@ impl DataUrl {
                 base64_length < percent::encoded_length(&self.data, should_encode)
             }
         }
-    }
-
-    fn encoded_fragment(&self) -> Option<String> {
-        self.fragment.as_ref().map(|fragment| {
-            let mut output = String::with_capacity(fragment.len());
-            percent::encode_into(&mut output, fragment.as_bytes(), percent::in_fragment_set);
-            output
-        })
     }
 
     /// The fragment (the part after `#`), `None` if absent.
@@ -741,10 +790,10 @@ fn normalize_hierarchical_part(input: &str) -> Result<String, Error> {
     if let Some(path) = path.strip_prefix('/') {
         let is_single_dot = |s: &str| s == "." || s.eq_ignore_ascii_case("%2e");
         let is_double_dot = |s: &str| {
-            matches!(
-                s.to_ascii_lowercase().as_str(),
-                ".." | ".%2e" | "%2e." | "%2e%2e"
-            )
+            s == ".."
+                || s.eq_ignore_ascii_case(".%2e")
+                || s.eq_ignore_ascii_case("%2e.")
+                || s.eq_ignore_ascii_case("%2e%2e")
         };
 
         let segments: Vec<&str> = path.split('/').collect();

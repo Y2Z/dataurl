@@ -82,9 +82,8 @@ impl MimeType {
 
 impl fmt::Display for MimeType {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let mut output = self.essence.clone();
-        serialize_parameters(&mut output, &self.parameters);
-        f.write_str(&output)
+        f.write_str(&self.essence)?;
+        write_parameters(f, &self.parameters)
     }
 }
 
@@ -239,24 +238,46 @@ fn collect_http_quoted_string(s: &str, mut pos: usize) -> (String, usize) {
     (value, pos)
 }
 
-pub(crate) fn serialize_parameters(output: &mut String, parameters: &[(String, String)]) {
+pub(crate) fn write_parameters<W: fmt::Write>(
+    writer: &mut W,
+    parameters: &[(String, String)],
+) -> fmt::Result {
     for (name, value) in parameters {
-        output.push(';');
-        output.push_str(name);
-        output.push('=');
+        writer.write_char(';')?;
+        writer.write_str(name)?;
+        writer.write_char('=')?;
         if !value.is_empty() && value.chars().all(is_token_char) {
-            output.push_str(value);
+            writer.write_str(value)?;
         } else {
-            output.push('"');
+            writer.write_char('"')?;
             for c in value.chars() {
                 if c == '"' || c == '\\' {
-                    output.push('\\');
+                    writer.write_char('\\')?;
                 }
-                output.push(c);
+                writer.write_char(c)?;
             }
-            output.push('"');
+            writer.write_char('"')?;
         }
     }
+    Ok(())
+}
+
+pub(crate) fn serialized_parameters_len(parameters: &[(String, String)]) -> usize {
+    let mut len = 0;
+    for (name, value) in parameters {
+        len += 1 + name.len() + 1;
+        if !value.is_empty() && value.chars().all(is_token_char) {
+            len += value.len();
+        } else {
+            len += 2
+                + value.len()
+                + value
+                    .bytes()
+                    .filter(|&b| b == b'"' || b == b'\\')
+                    .count();
+        }
+    }
+    len
 }
 
 #[cfg(test)]
@@ -280,8 +301,7 @@ mod tests {
 
                 match parse(input) {
                     Some(mime_type) => {
-                        let mut serialized = mime_type.essence.clone();
-                        serialize_parameters(&mut serialized, &mime_type.parameters);
+                        let serialized = mime_type.to_string();
                         assert_eq!(
                             Some(serialized.as_str()),
                             expected.as_opt_str(),
