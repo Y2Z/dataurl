@@ -35,6 +35,29 @@ pub struct MimeType {
 }
 
 impl MimeType {
+    /// Creates a MIME type from its main type and subtype (e.g. `"text"` and `"html"`).
+    ///
+    /// ```
+    /// use dataurl::MimeType;
+    ///
+    /// let mime = MimeType::new("Text", "HTML")?.with_parameter("charset", Some("UTF-8"))?;
+    /// assert_eq!(mime.to_string(), "text/html;charset=UTF-8");
+    /// # Ok::<(), dataurl::Error>(())
+    /// ```
+    pub fn new(main_type: &str, subtype: &str) -> Result<MimeType, Error> {
+        if !is_valid_essence(main_type) || !is_valid_essence(subtype) {
+            return Err(Error::InvalidMediaType);
+        }
+        Ok(MimeType {
+            essence: format!(
+                "{}/{}",
+                main_type.to_ascii_lowercase(),
+                subtype.to_ascii_lowercase()
+            ),
+            parameters: Vec::new(),
+        })
+    }
+
     /// Parses a MIME type, failing if its `type/subtype` part isn't valid.
     pub fn parse(input: &str) -> Result<MimeType, Error> {
         parse(input).ok_or(Error::InvalidMediaType)
@@ -77,6 +100,35 @@ impl MimeType {
     /// The charset parameter, if present.
     pub fn charset(&self) -> Option<&str> {
         self.parameter("charset")
+    }
+
+    /// Sets or replaces a parameter, or removes it with `None`.
+    pub fn set_parameter(&mut self, name: &str, value: Option<&str>) -> Result<(), Error> {
+        if !is_valid_essence(name) {
+            return Err(Error::InvalidParameter);
+        }
+        let name = name.to_ascii_lowercase();
+
+        match value {
+            Some(value) => {
+                if !value.chars().all(is_quoted_string_token_char) {
+                    return Err(Error::InvalidParameter);
+                }
+                match self.parameters.iter_mut().find(|(n, _)| *n == name) {
+                    Some((_, v)) => *v = value.to_string(),
+                    None => self.parameters.push((name, value.to_string())),
+                }
+            }
+            None => self.parameters.retain(|(n, _)| *n != name),
+        }
+
+        Ok(())
+    }
+
+    /// Builder-style version of [`set_parameter`](MimeType::set_parameter).
+    pub fn with_parameter(mut self, name: &str, value: Option<&str>) -> Result<Self, Error> {
+        self.set_parameter(name, value)?;
+        Ok(self)
     }
 }
 

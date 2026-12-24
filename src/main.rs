@@ -1,4 +1,4 @@
-use dataurl::{detect_media_type, extension_for_media_type, DataEncoding, DataUrl, Escaping};
+use dataurl::{detect_media_type, DataEncoding, DataUrl, Escaping};
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -394,14 +394,6 @@ fn encode(options: &Options, source: &Source, input: Vec<u8>) -> DataUrl {
     data_url
 }
 
-/// The extension for a decoded file: from the media type if it's a known one,
-/// otherwise from the data's signature, otherwise "txt" or "bin"
-fn extension_for(data_url: &DataUrl) -> &'static str {
-    extension_for_media_type(data_url.media_type())
-        .or_else(|| detect_media_type(data_url.data(), None).and_then(extension_for_media_type))
-        .unwrap_or(if data_url.is_binary() { "bin" } else { "txt" })
-}
-
 /// Picks a file name that hasn't been used yet in this run: "name.ext", "name-2.ext", …
 fn unique_file_name(stem: &str, extension: &str, used: &mut HashSet<String>) -> String {
     // Files like "logo.png.txt" become "logo.png" rather than "logo.png.png"
@@ -494,7 +486,7 @@ fn main() {
             let data_url = decode(source);
             let name = unique_file_name(
                 &source.file_stem(),
-                extension_for(&data_url),
+                data_url.suggested_extension(),
                 &mut used_names,
             );
             let path = output_dir.join(name);

@@ -122,3 +122,31 @@ fn set_mime_type_rejects_unrepresentable_parameters() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn construct_and_mutate_mime_type() -> Result<(), Error> {
+    let mut mime = MimeType::new("Text", "HTML")?.with_parameter("Charset", Some("UTF-8"))?;
+    assert_eq!(mime.essence(), "text/html");
+    assert_eq!(mime.charset(), Some("UTF-8"));
+    assert_eq!(mime.to_string(), "text/html;charset=UTF-8");
+
+    mime.set_parameter("charset", Some("ISO-8859-1"))?;
+    mime.set_parameter("foo", Some("bar baz"))?;
+    assert_eq!(mime.to_string(), "text/html;charset=ISO-8859-1;foo=\"bar baz\"");
+
+    mime.set_parameter("charset", None)?;
+    assert_eq!(mime.charset(), None);
+    assert_eq!(mime.to_string(), "text/html;foo=\"bar baz\"");
+
+    assert_eq!(MimeType::new("", "html"), Err(Error::InvalidMediaType));
+    assert_eq!(MimeType::new("text", "a/b"), Err(Error::InvalidMediaType));
+    assert_eq!(
+        mime.set_parameter("bad name", Some("x")),
+        Err(Error::InvalidParameter)
+    );
+    assert_eq!(
+        mime.set_parameter("x", Some("a\nb")),
+        Err(Error::InvalidParameter)
+    );
+    Ok(())
+}

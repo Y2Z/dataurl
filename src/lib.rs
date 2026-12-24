@@ -60,6 +60,7 @@ use encoding_rs::{REPLACEMENT, UTF_16BE, UTF_16LE, WINDOWS_1252};
 use std::borrow::Cow;
 use std::fmt;
 use std::io;
+use std::path::Path;
 use std::str::FromStr;
 
 const DEFAULT_MEDIA_TYPE: &str = "text/plain";
@@ -193,6 +194,41 @@ impl DataUrl {
     /// Creates an empty data URL (`data:,`).
     pub fn new() -> DataUrl {
         DataUrl::default()
+    }
+
+    /// Creates a data URL from raw bytes and an optional media type (e.g. `Some("image/png")`).
+    ///
+    /// ```
+    /// use dataurl::{DataEncoding, DataUrl};
+    ///
+    /// let url = DataUrl::from_bytes(Some("image/png"), [0x89, 0x50, 0x4E, 0x47])?
+    ///     .with_data_encoding(DataEncoding::Base64);
+    /// assert_eq!(url.to_string(), "data:image/png;base64,iVBORw==");
+    /// # Ok::<(), dataurl::Error>(())
+    /// ```
+    pub fn from_bytes(
+        media_type: Option<&str>,
+        data: impl Into<Vec<u8>>,
+    ) -> Result<DataUrl, Error> {
+        let mut data_url = DataUrl::new();
+        data_url.set_media_type(media_type)?;
+        data_url.set_data(data);
+        Ok(data_url)
+    }
+
+    /// Reads a file into a data URL, detecting its media type and using [`DataEncoding::Shortest`].
+    pub fn from_file(path: impl AsRef<Path>) -> io::Result<DataUrl> {
+        let path = path.as_ref();
+        let data = std::fs::read(path)?;
+        let mut data_url = DataUrl::new();
+        data_url.set_data_encoding(DataEncoding::Shortest);
+        if let Some(media_type) =
+            detect_media_type(&data, path.file_name().and_then(|name| name.to_str()))
+        {
+            let _ = data_url.set_media_type(Some(media_type));
+        }
+        data_url.set_data(data);
+        Ok(data_url)
     }
 
     /// Parses a data URL the way browsers do.
@@ -531,6 +567,19 @@ impl DataUrl {
         self.data
     }
 
+    /// Mutable access to the raw data buffer.
+    pub fn data_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.data
+    }
+
+    /// Suggests a file extension (without the dot) for saving this data URL's payload:
+    /// from its media type if known, otherwise from the data's signature, otherwise `"bin"` or `"txt"`.
+    pub fn suggested_extension(&self) -> &'static str {
+        extension_for_media_type(self.media_type())
+            .or_else(|| detect_media_type(&self.data, None).and_then(extension_for_media_type))
+            .unwrap_or(if self.is_binary() { "bin" } else { "txt" })
+    }
+
     /// Sets the raw data, which will be serialized byte-for-byte.
     ///
     /// Passing a `Vec<u8>` (or a `String`) moves it into the data URL without copying;
@@ -680,6 +729,60 @@ impl DataUrl {
     /// Sets the fragment, or removes it with `None`.
     pub fn set_fragment(&mut self, fragment: Option<&str>) {
         self.fragment = fragment.map(str::to_string);
+    }
+
+    /// Builder-style version of [`set_media_type`](DataUrl::set_media_type).
+    pub fn with_media_type(mut self, media_type: Option<&str>) -> Result<Self, Error> {
+        self.set_media_type(media_type)?;
+        Ok(self)
+    }
+
+    /// Builder-style version of [`set_mime_type`](DataUrl::set_mime_type).
+    pub fn with_mime_type(mut self, mime_type: Option<&MimeType>) -> Result<Self, Error> {
+        self.set_mime_type(mime_type)?;
+        Ok(self)
+    }
+
+    /// Builder-style version of [`set_parameter`](DataUrl::set_parameter).
+    pub fn with_parameter(mut self, name: &str, value: Option<&str>) -> Result<Self, Error> {
+        self.set_parameter(name, value)?;
+        Ok(self)
+    }
+
+    /// Builder-style version of [`set_charset`](DataUrl::set_charset).
+    pub fn with_charset(mut self, charset: Option<&str>) -> Result<Self, Error> {
+        self.set_charset(charset)?;
+        Ok(self)
+    }
+
+    /// Builder-style version of [`set_data_encoding`](DataUrl::set_data_encoding).
+    pub fn with_data_encoding(mut self, data_encoding: DataEncoding) -> Self {
+        self.set_data_encoding(data_encoding);
+        self
+    }
+
+    /// Builder-style version of [`set_escaping`](DataUrl::set_escaping).
+    pub fn with_escaping(mut self, escaping: Escaping) -> Self {
+        self.set_escaping(escaping);
+        self
+    }
+
+    /// Builder-style version of [`set_data`](DataUrl::set_data).
+    pub fn with_data(mut self, data: impl Into<Vec<u8>>) -> Self {
+        self.set_data(data);
+        self
+    }
+
+    /// Builder-style version of [`set_text`](DataUrl::set_text).
+    pub fn with_text(mut self, text: &str) -> Result<Self, Error> {
+        self.set_text(text)?;
+        Ok(self)
+    }
+
+    /// Builder-style version of [`set_fragment`](DataUrl::set_fragment).
+    pub fn with_fragment(mut self, fragment: Option<&str>) -> Self {
+        self.set_fragment(fragment);
+        self
     }
 }
 
