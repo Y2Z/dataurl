@@ -77,3 +77,35 @@ jobs:
         name: dataurl-gnu-linux-x86_64
         path: target/release/dataurl
         repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+  macos_aarch64:
+    runs-on: macos-latest
+    steps:
+    - name: Checkout the repository
+      uses: actions/checkout@v4
+    - name: Build the executable
+      run: |
+        rustup target add aarch64-apple-darwin
+        cargo build --release --locked --target=aarch64-apple-darwin
+    - name: Attach artifact to the release
+      uses: Shopify/upload-to-release@v2.0.0
+      with:
+        name: dataurl-macos-aarch64
+        path: target/aarch64-apple-darwin/release/dataurl
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+  macos_x86_64:
+    runs-on: macos-latest
+    steps:
+    - name: Checkout the repository
+      uses: actions/checkout@v4
+    - name: Build the executable
+      run: |
+        rustup target add x86_64-apple-darwin
+        cargo build --release --locked --target=x86_64-apple-darwin
+    - name: Attach artifact to the release
+      uses: Shopify/upload-to-release@v2.0.0
+      with:
+        name: dataurl-macos-x86_64
+        path: target/x86_64-apple-darwin/release/dataurl
+        repo-token: ${{ secrets.GITHUB_TOKEN }}
