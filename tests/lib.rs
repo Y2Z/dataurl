@@ -443,4 +443,37 @@ mod misc {
         assert!(debug.contains("[14196 bytes]"), "{debug}");
         assert!(debug.len() < 200);
     }
+
+    #[test]
+    fn builders_and_helpers() -> Result<(), Error> {
+        let mut url = DataUrl::from_bytes(Some("image/svg+xml"), b"<svg/>")?
+            .with_charset(Some("utf-8"))?
+            .with_parameter("name", Some("icon"))?
+            .with_data_encoding(DataEncoding::Shortest)
+            .with_escaping(Escaping::Minimal)
+            .with_fragment(Some("top"));
+        assert_eq!(
+            url.to_string(),
+            "data:image/svg+xml;charset=UTF-8;name=icon,%3Csvg/%3E#top"
+        );
+        assert_eq!(url.suggested_extension(), "svg");
+
+        url.data_mut().extend_from_slice(b" ");
+        assert_eq!(url.data(), b"<svg/> ");
+
+        let text_url = DataUrl::new()
+            .with_charset(Some("utf-8"))?
+            .with_text("café")?;
+        assert_eq!(text_url.text(), "café");
+        assert_eq!(text_url.suggested_extension(), "txt");
+
+        let from_file = DataUrl::from_file(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/_data_/lizard.png"),
+        )
+        .unwrap();
+        assert_eq!(from_file.media_type(), "image/png");
+        assert_eq!(from_file.data(), LIZARD_PNG);
+        assert_eq!(from_file.suggested_extension(), "png");
+        Ok(())
+    }
 }
