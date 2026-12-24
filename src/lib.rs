@@ -46,12 +46,14 @@
 //! [data-url]: https://crates.io/crates/data-url
 
 mod base64;
+#[cfg(feature = "detect")]
 mod detect;
 pub mod mime;
 mod percent;
 #[cfg(feature = "serde")]
 mod serde_impl;
 
+#[cfg(feature = "detect")]
 pub use detect::{detect_media_type, extension_for_media_type};
 pub use encoding_rs::Encoding;
 pub use mime::MimeType;
@@ -216,12 +218,16 @@ impl DataUrl {
         Ok(data_url)
     }
 
-    /// Reads a file into a data URL, detecting its media type and using [`DataEncoding::Shortest`].
+    /// Reads a file into a data URL, using [`DataEncoding::Shortest`].
+    ///
+    /// When the `detect` feature is enabled (on by default), also detects the media type
+    /// from the file contents and file name.
     pub fn from_file(path: impl AsRef<Path>) -> io::Result<DataUrl> {
         let path = path.as_ref();
         let data = std::fs::read(path)?;
         let mut data_url = DataUrl::new();
         data_url.set_data_encoding(DataEncoding::Shortest);
+        #[cfg(feature = "detect")]
         if let Some(media_type) =
             detect_media_type(&data, path.file_name().and_then(|name| name.to_str()))
         {
@@ -574,6 +580,7 @@ impl DataUrl {
 
     /// Suggests a file extension (without the dot) for saving this data URL's payload:
     /// from its media type if known, otherwise from the data's signature, otherwise `"bin"` or `"txt"`.
+    #[cfg(feature = "detect")]
     pub fn suggested_extension(&self) -> &'static str {
         extension_for_media_type(self.media_type())
             .or_else(|| detect_media_type(&self.data, None).and_then(extension_for_media_type))
