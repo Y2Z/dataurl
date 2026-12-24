@@ -66,9 +66,22 @@ pub fn check_serialize(data: &[u8], choices: &[u8]) {
     let choice = |i: usize| choices.get(i).copied().unwrap_or(0) as usize;
 
     let mut data_url = DataUrl::new();
-    data_url
-        .set_media_type(MEDIA_TYPES[choice(0) % MEDIA_TYPES.len()])
-        .unwrap();
+    let token = |offset: usize| -> String {
+        choices
+            .iter()
+            .skip(offset)
+            .take(1 + choice(offset) % 6)
+            .map(|&b| (b'!' + b % 94) as char)
+            .collect()
+    };
+    if choice(0) % 2 == 0 {
+        data_url
+            .set_media_type(MEDIA_TYPES[choice(0) / 2 % MEDIA_TYPES.len()])
+            .unwrap();
+    } else {
+        let candidate = format!("{}/{}", token(6), token(10));
+        let _ = data_url.set_media_type(Some(&candidate));
+    }
     data_url.set_data_encoding(DATA_ENCODINGS[choice(1) % DATA_ENCODINGS.len()]);
     data_url.set_escaping(ESCAPINGS[choice(2) % ESCAPINGS.len()]);
 
@@ -81,7 +94,11 @@ pub fn check_serialize(data: &[u8], choices: &[u8]) {
         .filter(|&c| c != ',' && c != '#')
         .collect();
     if choice(4) % 2 == 1 {
-        data_url.set_parameter("p", Some(&value)).unwrap();
+        if choice(4) % 4 == 1 {
+            data_url.set_parameter("p", Some(&value)).unwrap();
+        } else {
+            let _ = data_url.set_parameter(&token(8), Some(&value));
+        }
     }
     if choice(5) % 3 == 1 {
         data_url.set_fragment(Some(&String::from_utf8_lossy(&data[..data.len().min(16)])));
