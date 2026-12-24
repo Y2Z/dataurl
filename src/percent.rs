@@ -44,8 +44,7 @@ pub(crate) fn write_data<W: std::fmt::Write>(
             len += 1;
         }
         if len >= CHUNK_SIZE {
-            let s =
-                std::str::from_utf8(&buffer[..len]).expect("percent-encoded output is ASCII");
+            let s = std::str::from_utf8(&buffer[..len]).expect("percent-encoded output is ASCII");
             writer.write_str(s)?;
             len = 0;
         }
@@ -110,8 +109,7 @@ pub(crate) fn write_encoded<W: std::fmt::Write>(
             len += 1;
         }
         if len >= CHUNK_SIZE {
-            let s =
-                std::str::from_utf8(&buffer[..len]).expect("percent-encoded output is ASCII");
+            let s = std::str::from_utf8(&buffer[..len]).expect("percent-encoded output is ASCII");
             writer.write_str(s)?;
             len = 0;
         }

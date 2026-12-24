@@ -95,7 +95,11 @@ fn set_mime_type_rejects_unrepresentable_parameters() -> Result<(), Error> {
     // Commas end a data URL's metadata, "#" starts the fragment, and non-ASCII would get percent-encoded
     let mut data_url = DataUrl::new();
     data_url.set_media_type(Some("text/plain"))?;
-    for input in ["text/html;a=\"x,y\"", "text/html;a=caf\u{e9}", "text/html;a#b=x"] {
+    for input in [
+        "text/html;a=\"x,y\"",
+        "text/html;a=caf\u{e9}",
+        "text/html;a#b=x",
+    ] {
         let mime_type = MimeType::parse(input)?;
         assert_eq!(
             data_url.set_mime_type(Some(&mime_type)),
@@ -132,7 +136,10 @@ fn construct_and_mutate_mime_type() -> Result<(), Error> {
 
     mime.set_parameter("charset", Some("ISO-8859-1"))?;
     mime.set_parameter("foo", Some("bar baz"))?;
-    assert_eq!(mime.to_string(), "text/html;charset=ISO-8859-1;foo=\"bar baz\"");
+    assert_eq!(
+        mime.to_string(),
+        "text/html;charset=ISO-8859-1;foo=\"bar baz\""
+    );
 
     mime.set_parameter("charset", None)?;
     assert_eq!(mime.charset(), None);

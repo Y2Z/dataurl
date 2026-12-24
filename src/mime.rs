@@ -321,12 +321,7 @@ pub(crate) fn serialized_parameters_len(parameters: &[(String, String)]) -> usiz
         if !value.is_empty() && value.chars().all(is_token_char) {
             len += value.len();
         } else {
-            len += 2
-                + value.len()
-                + value
-                    .bytes()
-                    .filter(|&b| b == b'"' || b == b'\\')
-                    .count();
+            len += 2 + value.len() + value.bytes().filter(|&b| b == b'"' || b == b'\\').count();
         }
     }
     len
