@@ -138,6 +138,38 @@ mod encode {
                 "'--size' can't be used together with '--decode'",
             ),
             (
+                &["-d", "-b", "data:,x"],
+                "'--base64' can't be used together with '--decode'",
+            ),
+            (
+                &["-d", "-s", "data:,x"],
+                "'--shortest' can't be used together with '--decode'",
+            ),
+            (
+                &["-d", "-m", "data:,x"],
+                "'--minimal' can't be used together with '--decode'",
+            ),
+            (
+                &["-d", "-t", "text/plain", "data:,x"],
+                "'--media-type' can't be used together with '--decode'",
+            ),
+            (
+                &["-d", "-c", "utf-8", "data:,x"],
+                "'--charset' can't be used together with '--decode'",
+            ),
+            (
+                &["-d", "-f", "frag", "data:,x"],
+                "'--fragment' can't be used together with '--decode'",
+            ),
+            (
+                &["--size", "-b", "x"],
+                "'--base64' can't be used together with '--size'",
+            ),
+            (
+                &["--size", "-s", "x"],
+                "'--shortest' can't be used together with '--size'",
+            ),
+            (
                 &["-O", "dir", "x"],
                 "'--output-dir' only works together with '--decode'",
             ),
@@ -199,6 +231,15 @@ mod encode {
             b"data:,%3Ca b='c'%3E\n",
         );
         assert_success(&run(&["<a b='c'>"], b""), b"data:,%3Ca%20b=%27c%27%3E\n");
+    }
+
+    #[test]
+    fn combined_short_flags() {
+        assert_success(&run(&["-sm", "<a b='c'>"], b""), b"data:,%3Ca b='c'%3E\n");
+        let dir = TempDir::new("combined-short");
+        let file = dir.file("a.txt", b"data:,ok");
+        assert_success(&run(&["-di", &file], b""), b"ok");
+        assert_success(&run(&["-d", &format!("-i{file}")], b""), b"ok");
     }
 
     #[test]
@@ -613,6 +654,14 @@ mod decode {
         assert_failure(
             &run(&["-d", "data:;base64,a"], b""),
             "error: data URL contains invalid base64\n",
+        );
+    }
+
+    #[test]
+    fn invalid_utf8_input() {
+        assert_failure(
+            &run(&["-d"], b"data:,caf\xE9"),
+            "error: input is not valid UTF-8\n",
         );
     }
 }

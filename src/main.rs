@@ -1,6 +1,6 @@
 use dataurl::{detect_media_type, extension_for_media_type, DataEncoding, DataUrl, Escaping};
 use std::collections::HashSet;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::Path;
@@ -76,9 +76,27 @@ struct Options {
     input: Option<String>,
 }
 
-fn parse_args(args: impl Iterator<Item = OsString>) -> Options {
+/// Slices an `OsStr` after an ASCII prefix, preserving any non-UTF-8 bytes/code units.
+fn slice_os_str_from(s: &OsStr, ascii_prefix_len: usize) -> OsString {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        OsString::from(OsStr::from_bytes(&s.as_bytes()[ascii_prefix_len..]))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let wide: Vec<u16> = s.encode_wide().skip(ascii_prefix_len).collect();
+        OsString::from_wide(&wide)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        OsString::from(&s.to_string_lossy()[ascii_prefix_len..])
+    }
+}
+
+fn parse_args(mut args: impl Iterator<Item = OsString>) -> Options {
     let mut options = Options::default();
-    let mut args = args.peekable();
     let mut only_positional = false;
 
     fn into_string(value: OsString) -> String {
@@ -88,7 +106,7 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Options {
     }
 
     while let Some(arg) = args.next() {
-        let arg_str = arg.to_string_lossy().to_string();
+        let arg_str = arg.to_string_lossy().into_owned();
 
         if only_positional || arg_str == "-" || !arg_str.starts_with('-') {
             if options.input.is_some() {
@@ -103,56 +121,106 @@ fn parse_args(args: impl Iterator<Item = OsString>) -> Options {
             continue;
         }
 
-        // Support both "--option value" and "--option=value", as well as "-o value" and "-ovalue"
-        let (flag, inline_value): (String, Option<String>) = if arg_str.starts_with("--") {
-            match arg_str.split_once('=') {
-                Some((flag, value)) => (flag.to_string(), Some(value.to_string())),
-                None => (arg_str.clone(), None),
-            }
-        } else if arg_str.chars().count() > 2 {
-            let mut chars = arg_str.chars();
-            let flag: String = chars.by_ref().take(2).collect();
-            (flag, Some(chars.collect()))
-        } else {
-            (arg_str.clone(), None)
-        };
+        // Long options: "--option value" or "--option=value"
+        if arg_str.starts_with("--") {
+            let (flag, inline_offset) = match arg_str.split_once('=') {
+                Some((flag, _)) => (flag, Some(flag.len() + 1)),
+                None => (arg_str.as_str(), None),
+            };
 
-        let mut value = |name: &str| -> OsString {
-            match &inline_value {
-                Some(value) => OsString::from(value),
-                None => args.next().unwrap_or_else(|| {
-                    fail_with_usage(&format!("a value is required for '{name}'"))
-                }),
-            }
-        };
+            let mut value = |name: &str| -> OsString {
+                match inline_offset {
+                    Some(offset) => slice_os_str_from(&arg, offset),
+                    None => args.next().unwrap_or_else(|| {
+                        fail_with_usage(&format!("a value is required for '{name}'"))
+                    }),
+                }
+            };
 
-        match flag.as_str() {
-            "-b" | "--base64" | "-s" | "--shortest" | "-m" | "--minimal" | "--size" | "-d"
-            | "--decode" | "-h" | "--help" | "-V" | "--version"
-                if inline_value.is_some() =>
-            {
-                fail_with_usage(&format!("unexpected value for '{flag}'"))
+            match flag {
+                "--base64" | "--shortest" | "--minimal" | "--size" | "--decode" | "--help"
+                | "--version"
+                    if inline_offset.is_some() =>
+                {
+                    fail_with_usage(&format!("unexpected value for '{flag}'"))
+                }
+                "--base64" => options.base64 = true,
+                "--shortest" => options.shortest = true,
+                "--minimal" => options.minimal = true,
+                "--size" => options.size = true,
+                "--decode" => options.decode = true,
+                "--help" => {
+                    print!("{}", help());
+                    exit(0);
+                }
+                "--version" => {
+                    println!("{NAME} {VERSION}");
+                    exit(0);
+                }
+                "--charset" => options.charset = Some(into_string(value("--charset"))),
+                "--fragment" => options.fragment = Some(into_string(value("--fragment"))),
+                "--input-file" => options.input_files.push(value("--input-file")),
+                "--output-file" => options.output_file = Some(value("--output-file")),
+                "--output-dir" => options.output_dir = Some(value("--output-dir")),
+                "--media-type" => options.media_type = Some(into_string(value("--media-type"))),
+                _ => fail_with_usage(&format!("unexpected argument '{arg_str}'")),
             }
-            "-b" | "--base64" => options.base64 = true,
-            "-s" | "--shortest" => options.shortest = true,
-            "-m" | "--minimal" => options.minimal = true,
-            "--size" => options.size = true,
-            "-d" | "--decode" => options.decode = true,
-            "-h" | "--help" => {
-                print!("{}", help());
-                exit(0);
+            continue;
+        }
+
+        // Short options: "-b", "-sm", "-o value", "-ovalue", "-di file"
+        let mut offset = 1;
+        for c in arg_str[1..].chars() {
+            let mut value = |name: &str, after_flag: usize| -> OsString {
+                if after_flag < arg_str.len() {
+                    slice_os_str_from(&arg, after_flag)
+                } else {
+                    args.next().unwrap_or_else(|| {
+                        fail_with_usage(&format!("a value is required for '{name}'"))
+                    })
+                }
+            };
+
+            match c {
+                'b' => options.base64 = true,
+                's' => options.shortest = true,
+                'm' => options.minimal = true,
+                'd' => options.decode = true,
+                'h' => {
+                    print!("{}", help());
+                    exit(0);
+                }
+                'V' => {
+                    println!("{NAME} {VERSION}");
+                    exit(0);
+                }
+                'c' => {
+                    options.charset = Some(into_string(value("--charset", offset + 1)));
+                    break;
+                }
+                'f' => {
+                    options.fragment = Some(into_string(value("--fragment", offset + 1)));
+                    break;
+                }
+                'i' => {
+                    options.input_files.push(value("--input-file", offset + 1));
+                    break;
+                }
+                'o' => {
+                    options.output_file = Some(value("--output-file", offset + 1));
+                    break;
+                }
+                'O' => {
+                    options.output_dir = Some(value("--output-dir", offset + 1));
+                    break;
+                }
+                't' => {
+                    options.media_type = Some(into_string(value("--media-type", offset + 1)));
+                    break;
+                }
+                _ => fail_with_usage(&format!("unexpected argument '-{c}'")),
             }
-            "-V" | "--version" => {
-                println!("{NAME} {VERSION}");
-                exit(0);
-            }
-            "-c" | "--charset" => options.charset = Some(into_string(value("--charset"))),
-            "-f" | "--fragment" => options.fragment = Some(into_string(value("--fragment"))),
-            "-i" | "--input-file" => options.input_files.push(value("--input-file")),
-            "-o" | "--output-file" => options.output_file = Some(value("--output-file")),
-            "-O" | "--output-dir" => options.output_dir = Some(value("--output-dir")),
-            "-t" | "--media-type" => options.media_type = Some(into_string(value("--media-type"))),
-            _ => fail_with_usage(&format!("unexpected argument '{arg_str}'")),
+            offset += c.len_utf8();
         }
     }
 
@@ -358,7 +426,14 @@ fn unique_file_name(stem: &str, extension: &str, used: &mut HashSet<String>) -> 
 
 fn decode(source: &Source) -> DataUrl {
     let input = source.read().unwrap_or_else(|message| fail(&message));
-    DataUrl::parse(&String::from_utf8_lossy(&input)).unwrap_or_else(|e| match source {
+    let input = std::str::from_utf8(&input).unwrap_or_else(|_| match source {
+        Source::File(path) => fail(&format!(
+            "{}: input is not valid UTF-8",
+            path.to_string_lossy()
+        )),
+        _ => fail("input is not valid UTF-8"),
+    });
+    DataUrl::parse(input).unwrap_or_else(|e| match source {
         Source::File(path) => fail(&format!("{}: {e}", path.to_string_lossy())),
         _ => fail(&e.to_string()),
     })
@@ -373,8 +448,28 @@ fn main() {
     if options.base64 && options.shortest {
         fail_with_usage("'--base64' and '--shortest' can't be used together");
     }
-    if options.decode && options.size {
-        fail_with_usage("'--size' can't be used together with '--decode'");
+    if options.decode {
+        for (present, name) in [
+            (options.size, "--size"),
+            (options.base64, "--base64"),
+            (options.shortest, "--shortest"),
+            (options.minimal, "--minimal"),
+            (options.media_type.is_some(), "--media-type"),
+            (options.charset.is_some(), "--charset"),
+            (options.fragment.is_some(), "--fragment"),
+        ] {
+            if present {
+                fail_with_usage(&format!("'{name}' can't be used together with '--decode'"));
+            }
+        }
+    }
+    if options.size {
+        if options.base64 {
+            fail_with_usage("'--base64' can't be used together with '--size'");
+        }
+        if options.shortest {
+            fail_with_usage("'--shortest' can't be used together with '--size'");
+        }
     }
     if options.output_dir.is_some() && !options.decode {
         fail_with_usage("'--output-dir' only works together with '--decode'");
