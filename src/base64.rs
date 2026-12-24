@@ -1,17 +1,28 @@
 //! Standard base64 (RFC 4648 §4, the alphabet with "+" and "/"), which is what data URLs use.
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const INVALID: u8 = 0xFF;
 
-/// Writes base64 in chunks, so that large data doesn't need one big intermediate string.
+const DECODE_TABLE: [u8; 256] = {
+    let mut table = [INVALID; 256];
+    let mut i = 0;
+    while i < ALPHABET.len() {
+        table[ALPHABET[i] as usize] = i as u8;
+        i += 1;
+    }
+    table
+};
+
+/// Writes base64 in chunks using a stack buffer, avoiding heap allocations for small and large data alike.
 pub(crate) fn write<W: std::fmt::Write>(writer: &mut W, data: &[u8]) -> std::fmt::Result {
     // A multiple of 3, so that only the very last chunk can need padding
-    const CHUNK_SIZE: usize = 6 * 1024;
-    let mut buffer = String::with_capacity(CHUNK_SIZE / 3 * 4);
+    const CHUNK_SIZE: usize = 3 * 1024;
+    let mut buffer = [0u8; CHUNK_SIZE / 3 * 4];
 
     for chunk in data.chunks(CHUNK_SIZE) {
-        buffer.clear();
-        encode_into(&mut buffer, chunk);
-        writer.write_str(&buffer)?;
+        let len = encode_chunk(&mut buffer, chunk);
+        let s = std::str::from_utf8(&buffer[..len]).expect("base64 output is ASCII");
+        writer.write_str(s)?;
     }
 
     Ok(())
@@ -22,6 +33,31 @@ pub(crate) fn encoded_length(length: usize) -> usize {
     length.div_ceil(3) * 4
 }
 
+fn encode_chunk(output: &mut [u8], data: &[u8]) -> usize {
+    let mut out = 0;
+    for chunk in data.chunks(3) {
+        let n = (chunk[0] as u32) << 16
+            | (*chunk.get(1).unwrap_or(&0) as u32) << 8
+            | *chunk.get(2).unwrap_or(&0) as u32;
+
+        output[out] = ALPHABET[(n >> 18) as usize & 63];
+        output[out + 1] = ALPHABET[(n >> 12) as usize & 63];
+        output[out + 2] = if chunk.len() > 1 {
+            ALPHABET[(n >> 6) as usize & 63]
+        } else {
+            b'='
+        };
+        output[out + 3] = if chunk.len() > 2 {
+            ALPHABET[n as usize & 63]
+        } else {
+            b'='
+        };
+        out += 4;
+    }
+    out
+}
+
+#[cfg(test)]
 pub(crate) fn encode_into(output: &mut String, data: &[u8]) {
     output.reserve(data.len().div_ceil(3) * 4);
 
@@ -42,17 +78,6 @@ pub(crate) fn encode_into(output: &mut String, data: &[u8]) {
         } else {
             '='
         });
-    }
-}
-
-fn decode_char(c: u8) -> Option<u32> {
-    match c {
-        b'A'..=b'Z' => Some((c - b'A') as u32),
-        b'a'..=b'z' => Some((c - b'a' + 26) as u32),
-        b'0'..=b'9' => Some((c - b'0' + 52) as u32),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
     }
 }
 
@@ -78,13 +103,18 @@ pub(crate) fn decode_forgiving(input: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
 
-    let mut output: Vec<u8> = Vec::with_capacity(length / 4 * 3 + 2);
+    let exact_len = length / 4 * 3 + (length % 4).saturating_sub(1);
+    let mut output: Vec<u8> = Vec::with_capacity(exact_len);
     let mut buffer: u32 = 0;
     let mut bits: u8 = 0;
 
     // The padding that was accounted for comes last, so stopping after `length` characters skips it
     for &c in input.iter().filter(is_not_whitespace).take(length) {
-        buffer = buffer << 6 | decode_char(c)?;
+        let value = DECODE_TABLE[c as usize];
+        if value == INVALID {
+            return None;
+        }
+        buffer = buffer << 6 | value as u32;
         bits += 6;
         if bits == 24 {
             output.extend_from_slice(&[(buffer >> 16) as u8, (buffer >> 8) as u8, buffer as u8]);
