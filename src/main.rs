@@ -348,7 +348,8 @@ fn unique_file_name(stem: &str, extension: &str, used: &mut HashSet<String>) -> 
 
     let mut name = format!("{stem}.{extension}");
     let mut number = 2;
-    while !used.insert(name.clone()) {
+    // Compare case-insensitively so names don't collide on macOS/Windows filesystems
+    while !used.insert(name.to_lowercase()) {
         name = format!("{stem}-{number}.{extension}");
         number += 1;
     }

@@ -573,6 +573,26 @@ mod decode {
     }
 
     #[test]
+    fn output_dir_case_insensitive_collision() {
+        let dir = TempDir::new("decode-output-dir-case");
+        std::fs::create_dir_all(dir.path("sub1")).unwrap();
+        std::fs::create_dir_all(dir.path("sub2")).unwrap();
+        let upper = dir.file("sub1/Note.txt", b"data:,first");
+        let lower = dir.file("sub2/note.txt", b"data:,second");
+        let out = dir.path("out");
+
+        let output = run(&["-d", "-O", &out, "-i", &upper, "-i", &lower], b"");
+        let first_path = std::path::Path::new(&out).join("Note.txt");
+        let second_path = std::path::Path::new(&out).join("note-2.txt");
+        assert_success(
+            &output,
+            format!("{}\n{}\n", first_path.display(), second_path.display()).as_bytes(),
+        );
+        assert_eq!(std::fs::read(&first_path).unwrap(), b"first");
+        assert_eq!(std::fs::read(&second_path).unwrap(), b"second");
+    }
+
+    #[test]
     fn invalid_one_of_several_inputs() {
         let dir = TempDir::new("decode-invalid-input");
         let bad = dir.file("bad.txt", b"data:x");
