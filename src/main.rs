@@ -461,11 +461,9 @@ fn decode_all(source: &Source) -> Vec<DataUrl> {
             .into_iter()
             .map(|(line_idx, line)| {
                 DataUrl::parse(line).unwrap_or_else(|e| match source {
-                    Source::File(path) => fail(&format!(
-                        "{}:{}: {e}",
-                        path.to_string_lossy(),
-                        line_idx + 1
-                    )),
+                    Source::File(path) => {
+                        fail(&format!("{}:{}: {e}", path.to_string_lossy(), line_idx + 1))
+                    }
                     _ => fail(&format!("line {}: {e}", line_idx + 1)),
                 })
             })

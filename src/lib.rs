@@ -638,10 +638,9 @@ impl DataUrl {
         } else {
             ",".len() + percent::encoded_length(&self.data, should_encode)
         };
-        let fragment_len = self
-            .fragment
-            .as_deref()
-            .map_or(0, |f| 1 + percent::encoded_len(f.as_bytes(), percent::in_fragment_set));
+        let fragment_len = self.fragment.as_deref().map_or(0, |f| {
+            1 + percent::encoded_len(f.as_bytes(), percent::in_fragment_set)
+        });
 
         metadata_len + data_length + fragment_len
     }
