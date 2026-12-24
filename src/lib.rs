@@ -698,11 +698,7 @@ fn normalize_hierarchical_part(input: &str) -> Result<String, Error> {
             Some(after_bracket) => {
                 let end = after_bracket.find(']').ok_or(Error::InvalidUrl)?;
                 let address = &after_bracket[..end];
-                if address.is_empty()
-                    || !address
-                        .chars()
-                        .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
-                {
+                if address.parse::<std::net::Ipv6Addr>().is_err() {
                     return Err(Error::InvalidUrl);
                 }
                 let after = &after_bracket[end + 1..];

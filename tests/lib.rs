@@ -121,6 +121,11 @@ mod parse {
         assert_eq!(DataUrl::parse("data://host/a/../,X")?.data(), b"X");
         assert_eq!(DataUrl::parse("data:/x/./,X")?.data(), b"X");
         assert_eq!(DataUrl::parse("data://[::1]:80/,X")?.data(), b"X");
+        assert_eq!(DataUrl::parse("data://[:::]/,X"), Err(Error::InvalidUrl));
+        assert_eq!(
+            DataUrl::parse("data://[deadbeef]/,X"),
+            Err(Error::InvalidUrl)
+        );
         assert_eq!(
             DataUrl::parse("data://host:port/,X"),
             Err(Error::InvalidUrl)
