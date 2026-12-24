@@ -1,3 +1,5 @@
+#![cfg(feature = "detect")]
+
 use dataurl::detect_media_type;
 
 /// Pads a file header with zeros, since some signatures need a minimum length

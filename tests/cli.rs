@@ -1,3 +1,5 @@
+#![cfg(feature = "cli")]
+
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};

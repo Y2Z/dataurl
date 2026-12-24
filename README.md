@@ -98,7 +98,7 @@ assert_eq!(data_url.to_string(), "data:image/png;base64,iVBORw==");
 ```
 
 Data is stored as raw bytes and serialized as-is; use `set_text()` to store text encoded in the data URL's charset, and `text()` to decode it.
-Disabling default features skips the `cli` feature, which only matters for `cargo install`.
+Disabling default features drops the `cli` and `detect` features (removing the `infer` dependency); enable `features = ["detect"]` if you want media type detection without the CLI feature.
 
 The minimum supported Rust version is 1.74. Recent versions of encoding_rs (0.8.40 and newer) need Rust 1.88,
 so on older toolchains, have Cargo pick dependency versions that match yours:

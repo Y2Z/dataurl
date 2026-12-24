@@ -456,6 +456,7 @@ mod misc {
             url.to_string(),
             "data:image/svg+xml;charset=UTF-8;name=icon,%3Csvg/%3E#top"
         );
+        #[cfg(feature = "detect")]
         assert_eq!(url.suggested_extension(), "svg");
 
         url.data_mut().extend_from_slice(b" ");
@@ -465,15 +466,19 @@ mod misc {
             .with_charset(Some("utf-8"))?
             .with_text("café")?;
         assert_eq!(text_url.text(), "café");
+        #[cfg(feature = "detect")]
         assert_eq!(text_url.suggested_extension(), "txt");
 
         let from_file = DataUrl::from_file(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/_data_/lizard.png"),
         )
         .unwrap();
-        assert_eq!(from_file.media_type(), "image/png");
+        #[cfg(feature = "detect")]
+        {
+            assert_eq!(from_file.media_type(), "image/png");
+            assert_eq!(from_file.suggested_extension(), "png");
+        }
         assert_eq!(from_file.data(), LIZARD_PNG);
-        assert_eq!(from_file.suggested_extension(), "png");
         Ok(())
     }
 }
