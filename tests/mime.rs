@@ -14,6 +14,9 @@ fn parse_and_accessors() -> Result<(), Error> {
         mime_type.parameters().collect::<Vec<_>>(),
         [("charset", "utf-8"), ("foo", "bar")]
     );
+    let mut set = std::collections::HashSet::new();
+    assert!(set.insert(mime_type.clone()));
+    assert!(!set.insert(mime_type));
     Ok(())
 }
 

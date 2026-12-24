@@ -401,11 +401,27 @@ mod misc {
             ("data:application/json,", false),
             ("data:image/svg+xml,", false),
             ("data:application/ld+json,", false),
+            ("data:application/openapi+yaml,", false),
+            ("data:application/toml,", false),
+            ("data:application/sql,", false),
+            ("data:application/graphql,", false),
+            ("data:application/rtf,", false),
             ("data:image/png,", true),
             ("data:application/octet-stream,", true),
         ] {
             assert_eq!(DataUrl::parse(input)?.is_binary(), binary, "{input}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn hash_and_encoding_reexport() -> Result<(), Error> {
+        let mut set = std::collections::HashSet::new();
+        let url = DataUrl::parse("data:text/plain;charset=utf-8,hello")?;
+        let encoding: &'static dataurl::Encoding = url.encoding();
+        assert_eq!(encoding.name(), "UTF-8");
+        assert!(set.insert(url.clone()));
+        assert!(!set.insert(url));
         Ok(())
     }
 
