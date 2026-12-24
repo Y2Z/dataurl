@@ -310,16 +310,18 @@ impl DataUrl {
     /// Sets the media type and all of its parameters at once, e.g. from a `Content-Type` header,
     /// or removes both with `None`.
     ///
-    /// Fails if a parameter value can't be represented in a data URL
-    /// (see [`set_parameter`](DataUrl::set_parameter)), in which case nothing changes.
+    /// Fails if the media type or a parameter can't be represented in a data URL
+    /// (e.g. contains `#`, which starts the URL fragment; see [`set_parameter`](DataUrl::set_parameter)),
+    /// in which case nothing changes.
     pub fn set_mime_type(&mut self, mime_type: Option<&MimeType>) -> Result<(), Error> {
         match mime_type {
             Some(mime_type) => {
-                if !mime_type
-                    .parameters
-                    .iter()
-                    .all(|(_, value)| is_representable_parameter_value(value))
-                {
+                if mime_type.essence.contains('#') {
+                    return Err(Error::InvalidMediaType);
+                }
+                if !mime_type.parameters.iter().all(|(name, value)| {
+                    !name.contains('#') && is_representable_parameter_value(value)
+                }) {
                     return Err(Error::InvalidParameter);
                 }
                 self.media_type = Some(mime_type.essence.clone());
@@ -343,7 +345,7 @@ impl DataUrl {
                     .trim_matches(mime::is_http_whitespace)
                     .split_once('/')
                     .ok_or(Error::InvalidMediaType)?;
-                if !mime::is_valid_essence(top_level_type) || !mime::is_valid_essence(subtype) {
+                if !is_representable_token(top_level_type) || !is_representable_token(subtype) {
                     return Err(Error::InvalidMediaType);
                 }
                 self.media_type = Some(format!("{top_level_type}/{subtype}").to_ascii_lowercase());
@@ -375,7 +377,7 @@ impl DataUrl {
     /// which can't be represented in the metadata part of a data URL.
     /// For charset, prefer [`set_charset`](DataUrl::set_charset), which validates the value.
     pub fn set_parameter(&mut self, name: &str, value: Option<&str>) -> Result<(), Error> {
-        if !mime::is_valid_essence(name) {
+        if !is_representable_token(name) {
             return Err(Error::InvalidParameter);
         }
         let name = name.to_ascii_lowercase();
@@ -640,6 +642,12 @@ impl TryFrom<&str> for DataUrl {
     fn try_from(input: &str) -> Result<DataUrl, Error> {
         DataUrl::parse(input)
     }
+}
+
+/// Whether a MIME token (type, subtype, or parameter name) can be put in the metadata part of a
+/// data URL: an HTTP token without `#` (which would start the URL fragment).
+fn is_representable_token(token: &str) -> bool {
+    mime::is_valid_essence(token) && !token.contains('#')
 }
 
 /// Whether a parameter value can be put in the metadata part of a data URL as is:

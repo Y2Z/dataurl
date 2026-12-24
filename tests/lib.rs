@@ -270,6 +270,8 @@ mod setters {
             "wrong/media/type",
             "text/html;charset=utf-8",
             "te xt/html",
+            "text/plain#frag",
+            "te#xt/plain",
         ] {
             assert_eq!(
                 data_url.set_media_type(Some(invalid)),
@@ -327,6 +329,10 @@ mod setters {
         );
         assert_eq!(
             data_url.set_parameter("a b", Some("x")),
+            Err(Error::InvalidParameter)
+        );
+        assert_eq!(
+            data_url.set_parameter("a#b", Some("x")),
             Err(Error::InvalidParameter)
         );
         for invalid in ["a,b", "a#b", "é", "\n"] {

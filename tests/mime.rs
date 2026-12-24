@@ -89,14 +89,27 @@ fn set_mime_type_from_content_type_header() -> Result<(), Error> {
 
 #[test]
 fn set_mime_type_rejects_unrepresentable_parameters() -> Result<(), Error> {
-    // Commas end a data URL's metadata, and non-ASCII would get percent-encoded by URL parsers
+    // Commas end a data URL's metadata, "#" starts the fragment, and non-ASCII would get percent-encoded
     let mut data_url = DataUrl::new();
     data_url.set_media_type(Some("text/plain"))?;
-    for input in ["text/html;a=\"x,y\"", "text/html;a=caf\u{e9}"] {
+    for input in ["text/html;a=\"x,y\"", "text/html;a=caf\u{e9}", "text/html;a#b=x"] {
         let mime_type = MimeType::parse(input)?;
         assert_eq!(
             data_url.set_mime_type(Some(&mime_type)),
             Err(Error::InvalidParameter)
+        );
+        assert_eq!(
+            data_url.media_type(),
+            "text/plain",
+            "nothing changes on error"
+        );
+    }
+
+    for input in ["text/a#b", "a#b/plain"] {
+        let mime_type = MimeType::parse(input)?;
+        assert_eq!(
+            data_url.set_mime_type(Some(&mime_type)),
+            Err(Error::InvalidMediaType)
         );
         assert_eq!(
             data_url.media_type(),
