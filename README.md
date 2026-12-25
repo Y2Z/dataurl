@@ -201,7 +201,7 @@ is the other spec-compliant data URL crate. Both follow the WHATWG Fetch Standar
 | Decoding text using the charset              | Yes (encoding_rs)                             | No, bytes only                            |
 | Media type detection                         | Yes (infer, plus file extensions)             | No                                        |
 | MIME type parser                             | Yes                                           | Yes                                       |
-| Forgiving-base64 decoder on its own          | No                                            | Yes                                       |
+| Forgiving-base64 decoder on its own          | Yes                                           | Yes                                       |
 | Decoding                                     | Into a `Vec<u8>`                              | Into a `Vec<u8>`, or streamed to a callback without copying the input |
 | `no_std`                                     | No                                            | Yes (with `alloc`)                        |
 | Dependencies                                 | encoding_rs, infer                            | None                                      |

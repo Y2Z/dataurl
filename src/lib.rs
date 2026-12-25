@@ -45,7 +45,7 @@
 //! [data: URL processor]: https://fetch.spec.whatwg.org/#data-url-processor
 //! [data-url]: https://crates.io/crates/data-url
 
-mod base64;
+pub mod base64;
 #[cfg(feature = "detect")]
 mod detect;
 pub mod mime;
