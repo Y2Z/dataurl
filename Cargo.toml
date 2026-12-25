@@ -21,7 +21,7 @@ include = [
     "LICENSE",
     "README.md",
 ]
-license = "CC0-1.0"
+license = "0BSD"
 
 [dependencies]
 encoding_rs = "0.8.35" # Used for charsets (label validation, decoding and encoding text)
