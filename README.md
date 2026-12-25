@@ -9,7 +9,7 @@
 CLI tool / Rust crate for converting files and text into data URLs and back
 
 Parsing follows the [WHATWG Fetch Standard](https://fetch.spec.whatwg.org/#data-url-processor), which is what browsers implement, and is checked against the [Web Platform Tests](https://github.com/web-platform-tests/wpt) suites for data URLs, base64, and MIME types.
-Dependencies are kept minimal: [encoding_rs](https://crates.io/crates/encoding_rs) for charsets, and [infer](https://crates.io/crates/infer) for detecting media types (both have no dependencies of their own here).
+Dependencies are kept minimal: [encoding_rs](https://crates.io/crates/encoding_rs) for charsets, and optionally [infer](https://crates.io/crates/infer) (via the default `detect` feature) for detecting media types.
 
 
 ---------------------------------------------------
@@ -38,7 +38,7 @@ cat file.png | dataurl -b
 ```
 
 ```console
-dataurl -s -m -i logo.svg -i photo.jpg -i font.woff2 > urls.txt
+dataurl -sm -i logo.svg -i photo.jpg -i font.woff2 > urls.txt
 ```
 
 ```console
@@ -46,7 +46,7 @@ dataurl --size -i logo.svg -i photo.jpg
 ```
 
 ```console
-dataurl -d -O assets/ -i logo.txt -i photo.txt
+dataurl -d -O assets/ -i urls.txt
 ```
 
 ### Flags and options
@@ -71,7 +71,7 @@ dataurl -d -O assets/ -i logo.txt -i photo.txt
 
 ```toml
 [dependencies]
-dataurl = { version = "0.3", default-features = false }
+dataurl = { version = "0.4", default-features = false }
 ```
 
 ```rust
@@ -88,16 +88,15 @@ assert_eq!(data_url.data_encoding(), DataEncoding::Percent);
 assert_eq!(data_url.data(), b"Hello, World!");
 assert_eq!(data_url.fragment(), None);
 assert_eq!(data_url.text(), "Hello, World!");
-assert_eq!(data_url.to_string(), "data:,Hello,%20World!");
+assert_eq!(data_url.encode(), "data:,Hello,%20World!");
 
-let mut data_url = DataUrl::new();
-data_url.set_media_type(Some("image/png"))?;
-data_url.set_data_encoding(DataEncoding::Base64);
-data_url.set_data([0x89, 0x50, 0x4E, 0x47]);
-assert_eq!(data_url.to_string(), "data:image/png;base64,iVBORw==");
+let data_url = DataUrl::from_bytes(Some("image/png"), [0x89, 0x50, 0x4E, 0x47])?
+    .with_data_encoding(DataEncoding::Base64);
+assert_eq!(data_url.encode(), "data:image/png;base64,iVBORw==");
 ```
 
 Data is stored as raw bytes and serialized as-is; use `set_text()` to store text encoded in the data URL's charset, and `text()` to decode it.
+`encode()` serializes into a preallocated `String` in one pass (`to_string()`, `format!`, and `write_to()` work too), and `DataUrl::from_file()` reads a file straight into a `DataUrl`.
 Disabling default features drops the `cli` and `detect` features (removing the `infer` dependency); enable `features = ["detect"]` if you want media type detection without the CLI feature.
 
 The minimum supported Rust version is 1.74. Recent versions of encoding_rs (0.8.40 and newer) need Rust 1.88,
@@ -106,29 +105,30 @@ so on older toolchains, have Cargo pick dependency versions that match yours:
 
 ### Choosing how data gets encoded
 
-`set_data_encoding()` picks percent-encoding (the default), base64, or `DataEncoding::Shortest`, whichever comes out shorter for the data.
-`set_escaping()` controls how much percent-encoding escapes: `Escaping::Full` (the default) makes the data URL safe anywhere,
+`set_data_encoding()` / `with_data_encoding()` picks percent-encoding (the default), base64, or `DataEncoding::Shortest`, whichever comes out shorter for the data.
+`set_escaping()` / `with_escaping()` controls how much percent-encoding escapes: `Escaping::Full` (the default) makes the data URL safe in unquoted HTML attributes, unquoted CSS `url()`, and plain text (note that commas aren't escaped, so use `DataEncoding::Base64` for HTML `srcset`),
 while `Escaping::Minimal` only escapes what has to be, which keeps text formats like SVG short and readable,
 for data URLs that go inside double-quoted HTML attributes or CSS strings:
 
 ```rust
 use dataurl::{DataEncoding, DataUrl, Escaping};
 
-let mut data_url = DataUrl::new();
-data_url.set_media_type(Some("image/svg+xml"))?;
-data_url.set_data_encoding(DataEncoding::Shortest);
-data_url.set_escaping(Escaping::Minimal);
-data_url.set_data(b"<svg xmlns='http://www.w3.org/2000/svg'><circle r='4'/></svg>");
+let data_url = DataUrl::from_bytes(
+    Some("image/svg+xml"),
+    b"<svg xmlns='http://www.w3.org/2000/svg'><circle r='4'/></svg>",
+)?
+.with_data_encoding(DataEncoding::Shortest)
+.with_escaping(Escaping::Minimal);
 
 assert_eq!(
-    data_url.to_string(),
+    data_url.encode(),
     "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle r='4'/%3E%3C/svg%3E"
 );
 ```
 
 ### MIME types
 
-The WHATWG MIME type parser used for data URLs is available on its own, e.g. for `Content-Type` headers:
+The WHATWG MIME type parser used for data URLs is available on its own, e.g. for `Content-Type` headers, along with programmatic construction (`MimeType::new()`), `encoding()`, and `is_binary()`:
 
 ```rust
 use dataurl::{DataUrl, MimeType};
@@ -136,15 +136,27 @@ use dataurl::{DataUrl, MimeType};
 let mime_type: MimeType = "Text/CSS; charset=\"UTF-8\"".parse()?;
 assert_eq!(mime_type.essence(), "text/css");
 assert_eq!(mime_type.charset(), Some("UTF-8"));
+assert!(!mime_type.is_binary());
+assert_eq!(mime_type.encoding().map(|e| e.name()), Some("UTF-8"));
 
-let mut data_url = DataUrl::new();
-data_url.set_mime_type(Some(&mime_type))?;
-assert_eq!(data_url.to_string(), "data:text/css;charset=UTF-8,");
+let data_url = DataUrl::new().with_mime_type(Some(&mime_type))?;
+assert_eq!(data_url.encode(), "data:text/css;charset=UTF-8,");
+```
+
+### Base64
+
+The standard base64 encoder and WHATWG forgiving-base64 decoder are also exposed directly in `dataurl::base64`:
+
+```rust
+use dataurl::base64;
+
+assert_eq!(base64::encode(b"Hello"), "SGVsbG8=");
+assert_eq!(base64::decode_forgiving(b"SGVs bG8\n"), Some(b"Hello".to_vec()));
 ```
 
 ### Media type detection
 
-Media types can be detected from the data's signature, falling back to the file extension
+With the `detect` feature (enabled by default; add `features = ["detect"]` when using `default-features = false`), media types can be detected from the data's signature, falling back to the file extension
 (which is what text formats like CSS and JavaScript need):
 
 ```rust
@@ -154,7 +166,7 @@ assert_eq!(detect_media_type(b"\x89PNG\r\n\x1a\n", None), Some("image/png"));
 assert_eq!(detect_media_type(b"body{}", Some("style.css")), Some("text/css"));
 ```
 
-`extension_for_media_type()` goes the other way, e.g. for saving decoded data to files:
+`extension_for_media_type()` (and `DataUrl::suggested_extension()`) goes the other way, e.g. for saving decoded data to files:
 
 ```rust
 use dataurl::extension_for_media_type;
@@ -172,7 +184,7 @@ so they can be part of configuration files, API responses and so on:
 
 ```toml
 [dependencies]
-dataurl = { version = "0.3", default-features = false, features = ["serde"] }
+dataurl = { version = "0.4", default-features = false, features = ["serde"] }
 ```
 
 ```rust
@@ -204,7 +216,7 @@ is the other spec-compliant data URL crate. Both follow the WHATWG Fetch Standar
 | Forgiving-base64 decoder on its own          | Yes                                           | Yes                                       |
 | Decoding                                     | Into a `Vec<u8>`                              | Into a `Vec<u8>`, or streamed to a callback without copying the input |
 | `no_std`                                     | No                                            | Yes (with `alloc`)                        |
-| Dependencies                                 | encoding_rs, infer                            | None                                      |
+| Dependencies                                 | encoding_rs (plus optional infer via `detect`) | None                                      |
 | Minimum Rust version                         | 1.74                                          | 1.51                                      |
 | CLI tool                                     | Yes                                           | No                                        |
 | License                                      | 0BSD                                          | MIT or Apache-2.0                         |
@@ -260,9 +272,9 @@ cd dataurl
 make install
 ```
 
-#### Using [pre-built binaries](https://github.com/Y2Z/dataurl/releases) (Windows, ARM-based devices, etc)
+#### Using [pre-built binaries](https://github.com/Y2Z/dataurl/releases) (Windows, macOS, ARM-based devices, etc)
 
-Every release contains pre-built binaries for Windows, GNU/Linux, as well as platforms with non-standard CPU architecture.
+Every release contains pre-built binaries for Windows, macOS, GNU/Linux, as well as platforms with non-standard CPU architecture.
 
 
 ---------------------------------------------------
