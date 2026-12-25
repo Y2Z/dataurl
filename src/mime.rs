@@ -16,12 +16,66 @@
 //! # Ok::<(), dataurl::Error>(())
 //! ```
 
+use encoding_rs::Encoding;
 use std::fmt;
 use std::str::FromStr;
 
 use crate::Error;
 
 pub(crate) type Parameters = Vec<(String, String)>;
+
+const TEXTUAL_MEDIA_TYPES: &[&str] = &[
+    "application/dart",
+    "application/ecmascript",
+    "application/graphql",
+    "application/javascript",
+    "application/json",
+    "application/jwt",
+    "application/rtf",
+    "application/sql",
+    "application/toml",
+    "application/x-javascript",
+    "application/x-sh",
+    "application/x-www-form-urlencoded",
+    "application/x-yaml",
+    "application/xml",
+    "application/xml-dtd",
+    "application/yaml",
+];
+
+/// Returns true if the media type isn't a textual one.
+///
+/// Matching is case-insensitive and ignores parameters. `text/*`, `*+xml`, `*+json`, `*+yaml`,
+/// and common textual `application/*` types (such as JSON, JavaScript, XML, YAML, TOML, SQL,
+/// GraphQL, and shell scripts) are considered textual.
+///
+/// ```
+/// use dataurl::mime;
+///
+/// assert!(!mime::is_binary("text/html; charset=utf-8"));
+/// assert!(!mime::is_binary("image/svg+xml"));
+/// assert!(!mime::is_binary("application/json"));
+/// assert!(mime::is_binary("image/png"));
+/// ```
+pub fn is_binary(media_type: &str) -> bool {
+    let essence = media_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim_matches(is_http_whitespace)
+        .to_ascii_lowercase();
+    is_binary_essence(&essence)
+}
+
+pub(crate) fn is_binary_essence(essence: &str) -> bool {
+    let is_textual = essence.starts_with("text/")
+        || essence.ends_with("+xml")
+        || essence.ends_with("+json")
+        || essence.ends_with("+yaml")
+        || TEXTUAL_MEDIA_TYPES.contains(&essence);
+
+    !is_textual
+}
 
 /// A parsed MIME type: its essence (`type/subtype`, lowercase) and its parameters.
 ///
@@ -100,6 +154,24 @@ impl MimeType {
     /// The charset parameter, if present.
     pub fn charset(&self) -> Option<&str> {
         self.parameter("charset")
+    }
+
+    /// Returns true if this MIME type isn't a textual one (see [`is_binary`]).
+    pub fn is_binary(&self) -> bool {
+        is_binary_essence(&self.essence)
+    }
+
+    /// The character encoding declared by the `charset` parameter, if present and recognized.
+    ///
+    /// Uses WHATWG label matching without replacement encodings (matching browsers for
+    /// `Content-Type` headers and `<meta>` elements). Returns `None` if `charset` is absent,
+    /// empty, unknown, or a replacement encoding.
+    pub fn encoding(&self) -> Option<&'static Encoding> {
+        let charset = self.charset()?.trim();
+        if charset.is_empty() {
+            return None;
+        }
+        Encoding::for_label_no_replacement(charset.as_bytes())
     }
 
     /// Sets or replaces a parameter, or removes it with `None`.
@@ -335,7 +407,6 @@ mod json;
 mod tests {
     use super::json::{self, Json};
     use super::*;
-    use encoding_rs::Encoding;
 
     fn run_wpt_mime_type_tests(fixture: &str) {
         let mut count = 0;
