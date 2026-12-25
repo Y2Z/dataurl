@@ -207,7 +207,7 @@ is the other spec-compliant data URL crate. Both follow the WHATWG Fetch Standar
 | Dependencies                                 | encoding_rs, infer                            | None                                      |
 | Minimum Rust version                         | 1.74                                          | 1.51                                      |
 | CLI tool                                     | Yes                                           | No                                        |
-| License                                      | CC0 (public domain)                           | MIT or Apache-2.0                         |
+| License                                      | 0BSD                                          | MIT or Apache-2.0                         |
 
 If you only need to read data URLs, especially in `no_std` code, or you already use the [url](https://crates.io/crates/url) crate, data-url is the leaner choice.
 If you need to create or modify data URLs, work with text in other charsets, or figure out what kind of file the data is, that's what dataurl is for.
@@ -282,7 +282,7 @@ Every release contains pre-built binaries for Windows, GNU/Linux, as well as pla
 
 ## License
 
-To the extent possible under law, the author(s) have dedicated all copyright related and neighboring rights to this software to the public domain worldwide.
+`dataurl` is free to use, copy, modify, and distribute, for any purpose, without even having to give credit: it comes under the [Zero-Clause BSD](LICENSE) license (0BSD).
 This software is distributed without any warranty.
 
 The Web Platform Tests fixtures in `tests/wpt/` are distributed under their own [3-Clause BSD License](tests/wpt/README.md).
