@@ -406,6 +406,7 @@ mod misc {
             ("data:application/sql,", false),
             ("data:application/graphql,", false),
             ("data:application/rtf,", false),
+            ("data:application/x-sh,", false),
             ("data:image/png,", true),
             ("data:application/octet-stream,", true),
         ] {
@@ -456,6 +457,7 @@ mod misc {
             url.to_string(),
             "data:image/svg+xml;charset=UTF-8;name=icon,%3Csvg/%3E#top"
         );
+        assert_eq!(url.encode(), url.to_string());
         #[cfg(feature = "detect")]
         assert_eq!(url.suggested_extension(), "svg");
 

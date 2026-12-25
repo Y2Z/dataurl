@@ -79,9 +79,15 @@ fn encoded_len_is_exact() -> Result<(), Error> {
                 data_url.set_fragment(fragment);
                 data_url.set_data(data.as_slice());
 
+                let serialized = data_url.to_string();
                 assert_eq!(
                     data_url.encoded_len(),
-                    data_url.to_string().len(),
+                    serialized.len(),
+                    "{data_encoding:?} {escaping:?} {fragment:?}"
+                );
+                assert_eq!(
+                    data_url.encode(),
+                    serialized,
                     "{data_encoding:?} {escaping:?} {fragment:?}"
                 );
             }

@@ -10,8 +10,8 @@ pub(crate) fn in_minimal_data_set(byte: u8) -> bool {
 }
 
 /// Bytes that get percent-encoded in the data portion of a data URL by default: on top of the
-/// minimal set, characters that would break unquoted HTML attributes, unquoted CSS url() values,
-/// or srcset (space, "'", "(", ")", "`").
+/// minimal set, characters that would break unquoted HTML attributes or unquoted CSS url() values
+/// (space, "'", "(", ")", "`").
 pub(crate) fn in_data_set(byte: u8) -> bool {
     in_minimal_data_set(byte) || matches!(byte, b' ' | b'\'' | b'(' | b')' | b'`')
 }

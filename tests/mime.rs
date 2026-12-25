@@ -157,3 +157,37 @@ fn construct_and_mutate_mime_type() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn mime_type_is_binary_and_encoding() -> Result<(), Error> {
+    assert!(!dataurl::mime::is_binary("Text/HTML; charset=utf-8"));
+    assert!(!dataurl::mime::is_binary("application/x-sh"));
+    assert!(!dataurl::mime::is_binary("image/svg+xml"));
+    assert!(dataurl::mime::is_binary("image/png"));
+
+    assert!(!MimeType::parse("application/json")?.is_binary());
+    assert!(MimeType::parse("application/octet-stream")?.is_binary());
+
+    assert_eq!(
+        MimeType::parse("text/html; charset=utf8")?.encoding(),
+        Some(encoding_rs::UTF_8)
+    );
+    assert_eq!(
+        MimeType::parse("text/plain; charset=US-ASCII")?.encoding(),
+        Some(encoding_rs::WINDOWS_1252)
+    );
+    assert_eq!(
+        MimeType::parse("text/plain; charset=gb2312")?.encoding(),
+        Some(encoding_rs::GBK)
+    );
+    assert_eq!(MimeType::parse("text/plain")?.encoding(), None);
+    assert_eq!(
+        MimeType::parse("text/plain; charset=unknown")?.encoding(),
+        None
+    );
+    assert_eq!(
+        MimeType::parse("text/plain; charset=iso-2022-kr")?.encoding(),
+        None
+    );
+    Ok(())
+}

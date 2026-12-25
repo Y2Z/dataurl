@@ -67,23 +67,6 @@ use std::str::FromStr;
 
 const DEFAULT_MEDIA_TYPE: &str = "text/plain";
 const DEFAULT_CHARSET: &str = "US-ASCII";
-const TEXTUAL_MEDIA_TYPES: &[&str] = &[
-    "application/dart",
-    "application/ecmascript",
-    "application/graphql",
-    "application/javascript",
-    "application/json",
-    "application/jwt",
-    "application/rtf",
-    "application/sql",
-    "application/toml",
-    "application/x-javascript",
-    "application/x-www-form-urlencoded",
-    "application/x-yaml",
-    "application/xml",
-    "application/xml-dtd",
-    "application/yaml",
-];
 
 /// Errors returned when parsing or modifying a [`DataUrl`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -150,8 +133,10 @@ pub enum DataEncoding {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum Escaping {
-    /// Also escapes spaces and `'`, `(`, `)` and `` ` ``, so the data URL is safe to put anywhere:
-    /// unquoted HTML attributes, unquoted CSS `url()`, `srcset`, or plain text.
+    /// Also escapes spaces and `'`, `(`, `)` and `` ` ``, so the data URL is safe to put in
+    /// unquoted HTML attributes, unquoted CSS `url()`, or plain text.
+    /// Note that commas (`,`) are not escaped, so use [`DataEncoding::Base64`] for HTML `srcset`
+    /// attributes (which split candidate URLs on commas as well as whitespace).
     #[default]
     Full,
     /// Only escapes what has to be, which keeps text formats like SVG short and readable,
@@ -365,14 +350,7 @@ impl DataUrl {
 
     /// Returns true if the media type isn't a textual one.
     pub fn is_binary(&self) -> bool {
-        let media_type: &str = self.media_type();
-        let is_textual = media_type.starts_with("text/")
-            || media_type.ends_with("+xml")
-            || media_type.ends_with("+json")
-            || media_type.ends_with("+yaml")
-            || TEXTUAL_MEDIA_TYPES.contains(&media_type);
-
-        !is_textual
+        mime::is_binary_essence(self.media_type())
     }
 
     /// The media type's essence (`type/subtype`, lowercase), `"text/plain"` if omitted.
@@ -613,20 +591,33 @@ impl DataUrl {
     /// e.g. for preallocating a buffer. Serialized data URLs are always ASCII,
     /// so this is both the number of bytes and of characters.
     pub fn encoded_len(&self) -> usize {
-        let metadata_len = "data:".len()
-            + self.media_type.as_deref().map_or(0, str::len)
-            + mime::serialized_parameters_len(&self.parameters);
-        let should_encode = self.percent_encoding_set();
-        let data_length = if self.uses_base64(should_encode) {
-            ";base64,".len() + base64::encoded_length(self.data.len())
-        } else {
-            ",".len() + percent::encoded_length(&self.data, should_encode)
-        };
-        let fragment_len = self.fragment.as_deref().map_or(0, |f| {
-            1 + percent::encoded_len(f.as_bytes(), percent::in_fragment_set)
-        });
+        let (_, data_len) = self.resolved_encoding(self.percent_encoding_set());
+        self.metadata_len() + data_len + self.fragment_len()
+    }
 
-        metadata_len + data_length + fragment_len
+    /// Serializes the data URL into a preallocated `String`.
+    ///
+    /// Unlike `to_string()` (via [`Display`](fmt::Display)), this allocates the exact output
+    /// length upfront and—for [`DataEncoding::Shortest`]—computes the encoding choice only once
+    /// instead of scanning the data twice.
+    ///
+    /// ```
+    /// use dataurl::{DataEncoding, DataUrl};
+    ///
+    /// let url = DataUrl::from_bytes(Some("image/png"), [0x89, 0x50, 0x4E, 0x47])?
+    ///     .with_data_encoding(DataEncoding::Base64);
+    /// assert_eq!(url.encode(), "data:image/png;base64,iVBORw==");
+    /// # Ok::<(), dataurl::Error>(())
+    /// ```
+    pub fn encode(&self) -> String {
+        let should_encode = self.percent_encoding_set();
+        let (use_base64, data_len) = self.resolved_encoding(should_encode);
+        let total_len = self.metadata_len() + data_len + self.fragment_len();
+
+        let mut output = String::with_capacity(total_len);
+        self.write_into_with(&mut output, use_base64, should_encode)
+            .expect("writing to String cannot fail");
+        output
     }
 
     /// Writes the data URL to `writer` without building it as one string first,
@@ -670,14 +661,24 @@ impl DataUrl {
     }
 
     fn write_into<W: fmt::Write>(&self, writer: &mut W) -> fmt::Result {
+        let should_encode = self.percent_encoding_set();
+        let (use_base64, _) = self.resolved_encoding(should_encode);
+        self.write_into_with(writer, use_base64, should_encode)
+    }
+
+    fn write_into_with<W: fmt::Write>(
+        &self,
+        writer: &mut W,
+        use_base64: bool,
+        should_encode: fn(u8) -> bool,
+    ) -> fmt::Result {
         writer.write_str("data:")?;
         if let Some(media_type) = &self.media_type {
             writer.write_str(media_type)?;
         }
         mime::write_parameters(writer, &self.parameters)?;
 
-        let should_encode = self.percent_encoding_set();
-        if self.uses_base64(should_encode) {
+        if use_base64 {
             writer.write_str(";base64,")?;
             base64::write(writer, &self.data)?;
         } else {
@@ -693,6 +694,18 @@ impl DataUrl {
         Ok(())
     }
 
+    fn metadata_len(&self) -> usize {
+        "data:".len()
+            + self.media_type.as_deref().map_or(0, str::len)
+            + mime::serialized_parameters_len(&self.parameters)
+    }
+
+    fn fragment_len(&self) -> usize {
+        self.fragment.as_deref().map_or(0, |f| {
+            1 + percent::encoded_len(f.as_bytes(), percent::in_fragment_set)
+        })
+    }
+
     fn percent_encoding_set(&self) -> fn(u8) -> bool {
         match self.escaping {
             Escaping::Full => percent::in_data_set,
@@ -700,13 +713,25 @@ impl DataUrl {
         }
     }
 
-    fn uses_base64(&self, should_encode: fn(u8) -> bool) -> bool {
+    /// Returns `(use_base64, serialized_data_part_len)` including the `,` or `;base64,` prefix.
+    fn resolved_encoding(&self, should_encode: fn(u8) -> bool) -> (bool, usize) {
         match self.data_encoding {
-            DataEncoding::Percent => false,
-            DataEncoding::Base64 => true,
+            DataEncoding::Percent => (
+                false,
+                ",".len() + percent::encoded_length(&self.data, should_encode),
+            ),
+            DataEncoding::Base64 => (
+                true,
+                ";base64,".len() + base64::encoded_length(self.data.len()),
+            ),
             DataEncoding::Shortest => {
-                let base64_length = ";base64".len() + base64::encoded_length(self.data.len());
-                base64_length < percent::encoded_length(&self.data, should_encode)
+                let base64_len = ";base64,".len() + base64::encoded_length(self.data.len());
+                let percent_len = ",".len() + percent::encoded_length(&self.data, should_encode);
+                if base64_len < percent_len {
+                    (true, base64_len)
+                } else {
+                    (false, percent_len)
+                }
             }
         }
     }
