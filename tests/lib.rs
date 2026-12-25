@@ -483,4 +483,18 @@ mod misc {
         assert_eq!(from_file.data(), LIZARD_PNG);
         Ok(())
     }
+
+    #[test]
+    fn public_base64_module() {
+        assert_eq!(dataurl::base64::encode(b"Hello"), "SGVsbG8=");
+        assert_eq!(dataurl::base64::encoded_length(5), 8);
+        let mut buf = String::from("prefix:");
+        dataurl::base64::encode_into(&mut buf, &[0xFB, 0xFF]);
+        assert_eq!(buf, "prefix:+/8=");
+        assert_eq!(
+            dataurl::base64::decode_forgiving(b"SGVs bG8\n"),
+            Some(b"Hello".to_vec())
+        );
+        assert_eq!(dataurl::base64::decode_forgiving(b"a"), None);
+    }
 }

@@ -1,4 +1,12 @@
-//! Standard base64 (RFC 4648 §4, the alphabet with "+" and "/"), which is what data URLs use.
+//! Standard base64 (RFC 4648 §4, the alphabet with `+` and `/`) encoding and
+//! WHATWG forgiving-base64 decoding.
+//!
+//! ```
+//! use dataurl::base64;
+//!
+//! assert_eq!(base64::encode(b"Hello"), "SGVsbG8=");
+//! assert_eq!(base64::decode_forgiving(b"SGVs bG8\n"), Some(b"Hello".to_vec()));
+//! ```
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const INVALID: u8 = 0xFF;
@@ -29,8 +37,15 @@ pub(crate) fn write<W: std::fmt::Write>(writer: &mut W, data: &[u8]) -> std::fmt
 }
 
 /// Length of the base64 encoding of `length` bytes, padding included.
-pub(crate) fn encoded_length(length: usize) -> usize {
+pub fn encoded_length(length: usize) -> usize {
     length.div_ceil(3) * 4
+}
+
+/// Encodes `data` using the standard base64 alphabet (`+` and `/`) with `=` padding.
+pub fn encode(data: &[u8]) -> String {
+    let mut output = String::with_capacity(encoded_length(data.len()));
+    write(&mut output, data).expect("writing to String cannot fail");
+    output
 }
 
 fn encode_chunk(output: &mut [u8], data: &[u8]) -> usize {
@@ -57,34 +72,16 @@ fn encode_chunk(output: &mut [u8], data: &[u8]) -> usize {
     out
 }
 
-#[cfg(test)]
-pub(crate) fn encode_into(output: &mut String, data: &[u8]) {
-    output.reserve(data.len().div_ceil(3) * 4);
-
-    for chunk in data.chunks(3) {
-        let n = (chunk[0] as u32) << 16
-            | (*chunk.get(1).unwrap_or(&0) as u32) << 8
-            | *chunk.get(2).unwrap_or(&0) as u32;
-
-        output.push(ALPHABET[(n >> 18) as usize & 63] as char);
-        output.push(ALPHABET[(n >> 12) as usize & 63] as char);
-        output.push(if chunk.len() > 1 {
-            ALPHABET[(n >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        output.push(if chunk.len() > 2 {
-            ALPHABET[n as usize & 63] as char
-        } else {
-            '='
-        });
-    }
+/// Appends the standard base64 encoding of `data` to `output`.
+pub fn encode_into(output: &mut String, data: &[u8]) {
+    output.reserve(encoded_length(data.len()));
+    write(output, data).expect("writing to String cannot fail");
 }
 
 /// The "forgiving-base64 decode" algorithm from the WHATWG Infra Standard
 /// (<https://infra.spec.whatwg.org/#forgiving-base64-decode>): ASCII whitespace is ignored,
 /// padding is optional, and anything else outside the alphabet makes decoding fail.
-pub(crate) fn decode_forgiving(input: &[u8]) -> Option<Vec<u8>> {
+pub fn decode_forgiving(input: &[u8]) -> Option<Vec<u8>> {
     let is_not_whitespace = |c: &&u8| !matches!(c, b'\t' | b'\n' | 0x0C | b'\r' | b' ');
 
     // Work out the length without whitespace and padding first, instead of making a stripped copy
@@ -172,10 +169,9 @@ mod tests {
         let data: Vec<u8> = (0..=255).cycle().take(6 * 1024 * 3 + 7).collect();
         let mut chunked = String::new();
         write(&mut chunked, &data).unwrap();
-        let mut whole = String::new();
-        encode_into(&mut whole, &data);
-        assert_eq!(chunked, whole);
+        assert_eq!(chunked, encode(&data));
         assert_eq!(chunked.len(), encoded_length(data.len()));
+        assert_eq!(decode_forgiving(chunked.as_bytes()).unwrap(), data);
     }
 
     #[test]
